@@ -11,7 +11,7 @@ defmodule ExHcl.Parser.Grammar do
   """
 
   alias ExHcl.{Document, Block, Attr, Literal}
-  alias ExHcl.Parser.Lexer
+  alias ExHcl.Parser.{Lexer, CommentAttacher}
 
   @doc """
   Parse an HCL string into a `%Document{}`.
@@ -22,13 +22,33 @@ defmodule ExHcl.Parser.Grammar do
   def parse(input) when is_binary(input) do
     case Lexer.tokenize(input) do
       {:ok, tokens, "", _, _, _} ->
-        tokens =
+        # Collect comments with their line numbers
+        comments =
+          tokens
+          |> Enum.filter(fn {type, _, _} -> type in [:comment, :block_comment] end)
+          |> Enum.map(fn {_type, line, text} -> {line, text} end)
+
+        # Track blank lines: a line that has only a newline token and no
+        # other non-comment, non-newline tokens on it
+        blank_lines = detect_blank_lines(tokens)
+
+        # Strip comments and newlines for parsing (existing behaviour)
+        parse_tokens =
           tokens
           |> Enum.reject(fn {type, _, _} -> type in [:newline, :comment, :block_comment] end)
 
-        case parse_body(tokens, []) do
+        case parse_body(parse_tokens, []) do
           {:ok, body, []} ->
-            {:ok, %Document{body: Enum.reverse(body)}}
+            body = Enum.reverse(body)
+
+            body =
+              if comments == [] do
+                body
+              else
+                CommentAttacher.attach(body, comments, blank_lines)
+              end
+
+            {:ok, %Document{body: body}}
 
           {:ok, _body, remaining} ->
             {:error, {:unexpected_tokens, remaining}}
@@ -40,6 +60,30 @@ defmodule ExHcl.Parser.Grammar do
       {:error, reason, _, _, _, _} ->
         {:error, {:lexer_error, reason}}
     end
+  end
+
+  # Detect lines that are blank (contain only whitespace/newlines).
+  # A line is blank if it has a newline token but no other meaningful
+  # tokens on that line.
+  @spec detect_blank_lines([{atom(), pos_integer(), term()}]) :: MapSet.t()
+  defp detect_blank_lines(tokens) do
+    # Group tokens by line
+    by_line =
+      tokens
+      |> Enum.group_by(fn {_type, line, _} -> line end)
+
+    by_line
+    |> Enum.filter(fn {_line, line_tokens} ->
+      Enum.all?(line_tokens, fn {type, _, _} ->
+        type in [:newline, :comment, :block_comment]
+      end)
+      and Enum.any?(line_tokens, fn {type, _, _} -> type == :newline end)
+      and not Enum.any?(line_tokens, fn {type, _, _} ->
+        type in [:comment, :block_comment]
+      end)
+    end)
+    |> Enum.map(fn {line, _} -> line end)
+    |> MapSet.new()
   end
 
   # ---------------------------------------------------------------------------
