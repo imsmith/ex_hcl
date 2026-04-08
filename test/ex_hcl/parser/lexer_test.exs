@@ -293,6 +293,60 @@ defmodule ExHcl.Parser.LexerTest do
   end
 
   # ---------------------------------------------------------------------------
+  # Heredocs
+  # ---------------------------------------------------------------------------
+
+  describe "heredocs" do
+    test "standard heredoc" do
+      input = "<<EOT\nhello world\nEOT"
+      {:ok, tokens, "", _, _, _} = Lexer.tokenize(input)
+      assert [{:heredoc, _, %{marker: "EOT", content: "hello world\n", indent: :standard}}] = tokens
+    end
+
+    test "indented heredoc" do
+      input = "<<-EOT\n  hello world\n  EOT"
+      {:ok, tokens, "", _, _, _} = Lexer.tokenize(input)
+      assert [{:heredoc, _, %{marker: "EOT", content: "hello world\n", indent: :strip}}] = tokens
+    end
+
+    test "standard heredoc with multiple lines" do
+      input = "<<EOT\nline one\nline two\nEOT"
+      {:ok, tokens, "", _, _, _} = Lexer.tokenize(input)
+      assert [{:heredoc, _, %{marker: "EOT", content: "line one\nline two\n", indent: :standard}}] = tokens
+    end
+
+    test "heredoc followed by more tokens" do
+      input = "<<EOT\nhello\nEOT\nfoo"
+      {:ok, tokens, "", _, _, _} = Lexer.tokenize(input)
+      assert [{:heredoc, _, %{content: "hello\n"}}, {:identifier, _, "foo"}] = tokens
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Template interpolation markers
+  # ---------------------------------------------------------------------------
+
+  describe "template interpolation markers" do
+    test "string with interpolation is tagged as template" do
+      input = ~s("hello ${name}")
+      {:ok, tokens, "", _, _, _} = Lexer.tokenize(input)
+      assert [{:template_string, _, _}] = tokens
+    end
+
+    test "string without interpolation stays as string" do
+      input = ~s("hello world")
+      {:ok, tokens, "", _, _, _} = Lexer.tokenize(input)
+      assert [{:string, _, "hello world"}] = tokens
+    end
+
+    test "template string preserves raw content" do
+      input = ~s("prefix ${var.name} suffix")
+      {:ok, tokens, "", _, _, _} = Lexer.tokenize(input)
+      assert [{:template_string, _, "prefix ${var.name} suffix"}] = tokens
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # Multi-token sequences
   # ---------------------------------------------------------------------------
 

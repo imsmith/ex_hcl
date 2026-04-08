@@ -103,6 +103,19 @@ defmodule ExHcl.Parser.Lexer do
     |> post_traverse(:emit_identifier)
 
   # ---------------------------------------------------------------------------
+  # Heredocs
+  # ---------------------------------------------------------------------------
+
+  # Match the heredoc opening: <<-MARKER\n or <<MARKER\n
+  # The post_traverse callback manually scans for the closing marker.
+  heredoc_open =
+    string("<<")
+    |> optional(string("-"))
+    |> concat(ascii_string([?A..?Z, ?a..?z, ?0..?9, ?_], min: 1))
+    |> string("\n")
+    |> post_traverse(:emit_heredoc)
+
+  # ---------------------------------------------------------------------------
   # Operators — multi-char first
   # ---------------------------------------------------------------------------
 
@@ -155,6 +168,7 @@ defmodule ExHcl.Parser.Lexer do
       line_comment,
       quoted_string,
       number,
+      heredoc_open,
       multi_op,
       identifier,
       single_op
@@ -179,7 +193,11 @@ defmodule ExHcl.Parser.Lexer do
   end
 
   defp emit_string(rest, [text], context, {line, _}, _byte_offset) do
-    {rest, [{:string, line, text}], context}
+    if String.contains?(text, "${") do
+      {rest, [{:template_string, line, text}], context}
+    else
+      {rest, [{:string, line, text}], context}
+    end
   end
 
   defp emit_number(rest, [text], context, {line, _}, _byte_offset) do
@@ -226,5 +244,128 @@ defmodule ExHcl.Parser.Lexer do
 
   defp emit_operator(rest, [op], context, {line, _}, _byte_offset) do
     {rest, [{op, line, to_string(op)}], context}
+  end
+
+  # Heredoc post_traverse — results come in reverse order from NimbleParsec.
+  # For <<EOT\n  -> ["\n", "EOT", "<<"]
+  # For <<-EOT\n -> ["\n", "EOT", "-", "<<"]
+  defp emit_heredoc(rest, results, context, {line, _}, _byte_offset) do
+    # Results are reversed: ["\n", marker, maybe("-"), "<<"]
+    results_reversed = Enum.reverse(results)
+    # results_reversed: ["<<", maybe("-"), marker, "\n"]
+
+    {indent_mode, marker} =
+      case results_reversed do
+        ["<<", "-", marker, "\n"] -> {:strip, marker}
+        ["<<", marker, "\n"] -> {:standard, marker}
+      end
+
+    case scan_heredoc_body(rest, marker, indent_mode) do
+      {:ok, content, remaining} ->
+        token = {:heredoc, line, %{marker: marker, content: content, indent: indent_mode}}
+        {remaining, [token], context}
+
+      :error ->
+        {:error, "unterminated heredoc with marker #{marker}"}
+    end
+  end
+
+  defp scan_heredoc_body(input, marker, indent_mode) do
+    scan_heredoc_lines(input, marker, indent_mode, [])
+  end
+
+  defp scan_heredoc_lines(input, marker, indent_mode, acc) do
+    # Try to match the closing marker at the start of this line
+    case match_closing_marker(input, marker, indent_mode) do
+      {:ok, remaining} ->
+        content = acc |> Enum.reverse() |> IO.iodata_to_binary()
+        content =
+          if indent_mode == :strip do
+            strip_heredoc_indent(content, marker, input)
+          else
+            content
+          end
+
+        {:ok, content, remaining}
+
+      :no_match ->
+        # Consume this line (up to and including the next \n)
+        case consume_line(input) do
+          {:ok, line_text, rest} ->
+            scan_heredoc_lines(rest, marker, indent_mode, [line_text | acc])
+
+          :eof ->
+            :error
+        end
+    end
+  end
+
+  defp match_closing_marker(input, marker, indent_mode) do
+    # For :strip mode, skip leading spaces/tabs before the marker
+    stripped =
+      if indent_mode == :strip do
+        strip_leading_hspace(input)
+      else
+        input
+      end
+
+    marker_len = byte_size(marker)
+
+    case stripped do
+      <<^marker::binary-size(marker_len), "\n", rest::binary>> ->
+        {:ok, rest}
+
+      <<^marker::binary-size(marker_len)>> ->
+        # Marker at end of input (no trailing newline)
+        {:ok, ""}
+
+      _ ->
+        :no_match
+    end
+  end
+
+  defp strip_leading_hspace(<<?\s, rest::binary>>), do: strip_leading_hspace(rest)
+  defp strip_leading_hspace(<<?\t, rest::binary>>), do: strip_leading_hspace(rest)
+  defp strip_leading_hspace(other), do: other
+
+  defp consume_line(input) do
+    case String.split(input, "\n", parts: 2) do
+      [_line] ->
+        # No newline found — this is the last line without a terminator
+        :eof
+
+      [line_text, rest] ->
+        {:ok, line_text <> "\n", rest}
+    end
+  end
+
+  defp strip_heredoc_indent(content, _marker, _original_input) do
+    # For <<- heredocs, strip common leading whitespace based on
+    # the indentation level of the closing marker (which we already
+    # consumed). We use a simpler approach: find the minimum indentation
+    # across all non-empty lines and strip that.
+    lines = String.split(content, "\n", trim: false)
+
+    # Find minimum indent of non-empty lines
+    min_indent =
+      lines
+      |> Enum.reject(&(String.trim(&1) == ""))
+      |> Enum.map(fn line ->
+        String.length(line) - String.length(String.trim_leading(line))
+      end)
+      |> case do
+        [] -> 0
+        indents -> Enum.min(indents)
+      end
+
+    lines
+    |> Enum.map(fn line ->
+      if String.trim(line) == "" do
+        line
+      else
+        String.slice(line, min_indent, String.length(line))
+      end
+    end)
+    |> Enum.join("\n")
   end
 end
