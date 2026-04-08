@@ -254,11 +254,101 @@ defmodule ExHcl.Parser.GrammarTest do
              } = attr
     end
 
+    test "heredoc attribute" do
+      input = """
+      x = <<EOT
+      hello world
+      EOT
+      """
+
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse(input)
+      assert %Attr{name: "x", expr: %Literal{value: value}} = attr
+      assert is_binary(value)
+      assert String.contains?(value, "hello world")
+    end
+
+    test "binary equality" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = 1 == 1")
+      assert %Attr{expr: %BinaryOp{op: :eq, left: %Literal{value: 1}, right: %Literal{value: 1}}} = attr
+    end
+
+    test "binary logical and" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = true && false")
+      assert %Attr{expr: %BinaryOp{op: :and, left: %Literal{value: true}, right: %Literal{value: false}}} = attr
+    end
+
+    test "binary subtraction" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = 10 - 3")
+      assert %Attr{expr: %BinaryOp{op: :subtract, left: %Literal{value: 10}, right: %Literal{value: 3}}} = attr
+    end
+
+    test "binary multiplication" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = 4 * 5")
+      assert %Attr{expr: %BinaryOp{op: :multiply, left: %Literal{value: 4}, right: %Literal{value: 5}}} = attr
+    end
+
+    test "function call with expand_final" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = func(a, b...)")
+      assert %Attr{expr: %FuncCall{name: "func", args: [%VarAccess{name: "a"}, %VarAccess{name: "b"}], expand_final: true}} = attr
+    end
+
+    test "parenthesized expression overrides precedence" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = (1 + 2) * 3")
+
+      assert %Attr{
+               expr: %BinaryOp{
+                 op: :multiply,
+                 left: %BinaryOp{op: :add, left: %Literal{value: 1}, right: %Literal{value: 2}},
+                 right: %Literal{value: 3}
+               }
+             } = attr
+    end
+
+    test "parenthesized ternary" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse(~s[x = (a ? b : c)])
+      assert %Attr{expr: %Conditional{condition: %VarAccess{name: "a"}, true_expr: %VarAccess{name: "b"}, false_expr: %VarAccess{name: "c"}}} = attr
+    end
+
+    test "for expression with if condition" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = [for s in var.list : s if s.enabled]")
+      assert %Attr{expr: %ForExpr{} = fe} = attr
+      assert fe.val_var == "s"
+      assert fe.is_object == false
+      assert fe.condition != nil
+    end
+
+    test "for expression deeper assertions" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = [for s in var.subnets : s.cidr]")
+      assert %Attr{expr: %ForExpr{} = fe} = attr
+      assert fe.key_var == nil
+      assert fe.val_var == "s"
+      assert fe.is_object == false
+      assert %GetAttr{expr: %VarAccess{name: "var"}, key: "subnets"} = fe.collection
+      assert %GetAttr{expr: %VarAccess{name: "s"}, key: "cidr"} = fe.value_expr
+      assert fe.condition == nil
+    end
+
+    test "for object deeper assertions" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = {for k, v in var.map : k => upper(v)}")
+      assert %Attr{expr: %ForExpr{} = fe} = attr
+      assert fe.key_var == "k"
+      assert fe.val_var == "v"
+      assert fe.is_object == true
+      assert %GetAttr{expr: %VarAccess{name: "var"}, key: "map"} = fe.collection
+      assert %VarAccess{name: "k"} = fe.key_expr
+      assert %FuncCall{name: "upper"} = fe.value_expr
+    end
+
+    test "template with nested braces" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse(~s[x = "prefix-${func({key = val})}"])
+      assert %Attr{expr: %TemplateExpr{parts: ["prefix-", %FuncCall{name: "func"} | _]}} = attr
+    end
+
     test "expressions fixture file parses successfully" do
       input = File.read!(Path.join([__DIR__, "..", "..", "fixtures", "expressions.hcl"]))
       assert {:ok, %Document{body: [block]}} = Grammar.parse(input)
       assert %Block{type: "resource"} = block
-      assert length(block.body) == 14
+      assert length(block.body) == 15
     end
   end
 end

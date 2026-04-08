@@ -617,21 +617,58 @@ defmodule ExHcl.Parser.Grammar do
   end
 
   defp split_template(raw) do
-    # Use regex to split template string into literal and expression parts
-    # Pattern matches ${ ... } (non-greedy)
-    regex = ~r/\$\{([^}]*)\}/
+    # Walk the string character by character, counting braces to handle
+    # nested `}` inside `${}` interpolations (e.g. `${func({key = val})}`).
+    split_template(raw, [], [])
+  end
 
-    case Regex.split(regex, raw, include_captures: true) do
-      parts ->
-        parts
-        |> Enum.reject(&(&1 == ""))
-        |> Enum.map(fn part ->
-          case Regex.run(regex, part) do
-            [_, expr] -> {:expr, expr}
-            nil -> {:string, part}
-          end
-        end)
+  defp split_template("", parts, buf) do
+    case IO.iodata_to_binary(Enum.reverse(buf)) do
+      "" -> Enum.reverse(parts)
+      s -> Enum.reverse([{:string, s} | parts])
     end
+  end
+
+  defp split_template("${" <> rest, parts, buf) do
+    # Flush any accumulated literal text
+    parts =
+      case IO.iodata_to_binary(Enum.reverse(buf)) do
+        "" -> parts
+        s -> [{:string, s} | parts]
+      end
+
+    # Scan forward counting braces (starting at depth 1 for the opening `{`)
+    case scan_interpolation(rest, 1, []) do
+      {:ok, expr_str, rest2} ->
+        split_template(rest2, [{:expr, expr_str} | parts], [])
+
+      :error ->
+        # Malformed interpolation — treat `${` as literal text
+        split_template(rest, parts, ["{$" | buf])
+    end
+  end
+
+  defp split_template(<<c::utf8, rest::binary>>, parts, buf) do
+    split_template(rest, parts, [<<c::utf8>> | buf])
+  end
+
+  # Scan until brace depth reaches 0, returning the expression content.
+  defp scan_interpolation("", _depth, _acc), do: :error
+
+  defp scan_interpolation("}" <> rest, 1, acc) do
+    {:ok, IO.iodata_to_binary(Enum.reverse(acc)), rest}
+  end
+
+  defp scan_interpolation("}" <> rest, depth, acc) do
+    scan_interpolation(rest, depth - 1, ["}" | acc])
+  end
+
+  defp scan_interpolation("{" <> rest, depth, acc) do
+    scan_interpolation(rest, depth + 1, ["{" | acc])
+  end
+
+  defp scan_interpolation(<<c::utf8, rest::binary>>, depth, acc) do
+    scan_interpolation(rest, depth, [<<c::utf8>> | acc])
   end
 
   # ---------------------------------------------------------------------------

@@ -13,4 +13,7 @@ resource "test" "expr" {
   ids = aws_instance.web[*].id
   negated = -5
   inverted = !true
+  doc = <<EOT
+hello world
+EOT
 }
