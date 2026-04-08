@@ -1,16 +1,28 @@
 defmodule ExHcl.Parser.Grammar do
   @moduledoc """
-  Recursive descent parser for HCL2 token streams.
+  Recursive descent parser for HCL2 token streams with Pratt
+  (precedence climbing) expression parsing.
 
   Takes a raw HCL string, tokenizes it via `ExHcl.Parser.Lexer`, strips
   newlines and comments, then builds the document tree using pattern
   matching on token lists.
-
-  This is NOT a NimbleParsec parser — it operates on the token list
-  produced by the lexer.
   """
 
   alias ExHcl.{Document, Block, Attr, Literal}
+
+  alias ExHcl.Expr.{
+    BinaryOp,
+    Conditional,
+    ForExpr,
+    FuncCall,
+    GetAttr,
+    Index,
+    Splat,
+    TemplateExpr,
+    UnaryOp,
+    VarAccess
+  }
+
   alias ExHcl.Parser.{Lexer, CommentAttacher}
 
   @doc """
@@ -22,17 +34,13 @@ defmodule ExHcl.Parser.Grammar do
   def parse(input) when is_binary(input) do
     case Lexer.tokenize(input) do
       {:ok, tokens, "", _, _, _} ->
-        # Collect comments with their line numbers
         comments =
           tokens
           |> Enum.filter(fn {type, _, _} -> type in [:comment, :block_comment] end)
           |> Enum.map(fn {_type, line, text} -> {line, text} end)
 
-        # Track blank lines: a line that has only a newline token and no
-        # other non-comment, non-newline tokens on it
         blank_lines = detect_blank_lines(tokens)
 
-        # Strip comments and newlines for parsing (existing behaviour)
         parse_tokens =
           tokens
           |> Enum.reject(fn {type, _, _} -> type in [:newline, :comment, :block_comment] end)
@@ -63,11 +71,8 @@ defmodule ExHcl.Parser.Grammar do
   end
 
   # Detect lines that are blank (contain only whitespace/newlines).
-  # A line is blank if it has a newline token but no other meaningful
-  # tokens on that line.
   @spec detect_blank_lines([{atom(), pos_integer(), term()}]) :: MapSet.t()
   defp detect_blank_lines(tokens) do
-    # Group tokens by line
     by_line =
       tokens
       |> Enum.group_by(fn {_type, line, _} -> line end)
@@ -155,14 +160,140 @@ defmodule ExHcl.Parser.Grammar do
   defp collect_labels(tokens, acc), do: {acc, tokens}
 
   # ---------------------------------------------------------------------------
-  # Expressions (literals only for now — Task 8 adds full expressions)
+  # Expression entry point
   # ---------------------------------------------------------------------------
 
-  defp parse_expression([{:string, _, value} | rest]) do
+  defp parse_expression(tokens) do
+    parse_expr(tokens, 0)
+  end
+
+  # ---------------------------------------------------------------------------
+  # Pratt parser — precedence climbing
+  # ---------------------------------------------------------------------------
+
+  # Binary operator precedence table
+  defp binary_op_prec(:or_op), do: {1, :or}
+  defp binary_op_prec(:and_op), do: {2, :and}
+  defp binary_op_prec(:eq), do: {3, :eq}
+  defp binary_op_prec(:neq), do: {3, :neq}
+  defp binary_op_prec(:lt), do: {4, :lt}
+  defp binary_op_prec(:gt), do: {4, :gt}
+  defp binary_op_prec(:lte), do: {4, :lte}
+  defp binary_op_prec(:gte), do: {4, :gte}
+  defp binary_op_prec(:plus), do: {5, :add}
+  defp binary_op_prec(:minus), do: {5, :subtract}
+  defp binary_op_prec(:star), do: {6, :multiply}
+  defp binary_op_prec(:slash), do: {6, :divide}
+  defp binary_op_prec(:percent), do: {6, :modulo}
+  defp binary_op_prec(_), do: nil
+
+  defp parse_expr(tokens, min_prec) do
+    case parse_unary(tokens) do
+      {:ok, left, rest} ->
+        parse_expr_loop(left, rest, min_prec)
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp parse_expr_loop(left, [{token_type, _, _} | _] = tokens, min_prec) do
+    case binary_op_prec(token_type) do
+      {prec, op} when prec >= min_prec ->
+        [{_, _, _} | rest] = tokens
+
+        case parse_expr(rest, prec + 1) do
+          {:ok, right, rest2} ->
+            node = %BinaryOp{op: op, left: left, right: right}
+            parse_expr_loop(node, rest2, min_prec)
+
+          {:error, _} = err ->
+            err
+        end
+
+      _ ->
+        # Check for ternary
+        maybe_parse_ternary(left, tokens, min_prec)
+    end
+  end
+
+  defp parse_expr_loop(left, tokens, _min_prec), do: {:ok, left, tokens}
+
+  defp maybe_parse_ternary(left, [{:question, _, _} | rest], 0) do
+    case parse_expr(rest, 0) do
+      {:ok, true_expr, [{:colon, _, _} | rest2]} ->
+        case parse_expr(rest2, 0) do
+          {:ok, false_expr, rest3} ->
+            node = %Conditional{condition: left, true_expr: true_expr, false_expr: false_expr}
+            {:ok, node, rest3}
+
+          {:error, _} = err ->
+            err
+        end
+
+      {:ok, _, _} ->
+        {:error, :expected_colon_in_ternary}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp maybe_parse_ternary(left, tokens, _min_prec), do: {:ok, left, tokens}
+
+  # ---------------------------------------------------------------------------
+  # Unary
+  # ---------------------------------------------------------------------------
+
+  defp parse_unary([{:minus, _, _} | rest]) do
+    case parse_unary(rest) do
+      {:ok, operand, rest2} ->
+        {:ok, %UnaryOp{op: :negate, operand: operand}, rest2}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp parse_unary([{:not_op, _, _} | rest]) do
+    case parse_unary(rest) do
+      {:ok, operand, rest2} ->
+        {:ok, %UnaryOp{op: :not, operand: operand}, rest2}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp parse_unary(tokens) do
+    case parse_primary(tokens) do
+      {:ok, expr, rest} ->
+        parse_postfix(expr, rest)
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Primary
+  # ---------------------------------------------------------------------------
+
+  defp parse_primary([{:string, _, value} | rest]) do
     {:ok, %Literal{value: value, raw: ~s("#{value}")}, rest}
   end
 
-  defp parse_expression([{:number, _, value} | rest]) do
+  defp parse_primary([{:template_string, _, raw_content} | rest]) do
+    case parse_template_parts(raw_content) do
+      {:ok, parts} ->
+        {:ok, %TemplateExpr{parts: parts}, rest}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp parse_primary([{:number, _, value} | rest]) do
     raw =
       cond do
         is_integer(value) -> Integer.to_string(value)
@@ -172,29 +303,48 @@ defmodule ExHcl.Parser.Grammar do
     {:ok, %Literal{value: value, raw: raw}, rest}
   end
 
-  defp parse_expression([{:bool, _, value} | rest]) do
+  defp parse_primary([{:bool, _, value} | rest]) do
     {:ok, %Literal{value: value, raw: to_string(value)}, rest}
   end
 
-  defp parse_expression([{:null, _, _} | rest]) do
+  defp parse_primary([{:null, _, _} | rest]) do
     {:ok, %Literal{value: nil, raw: "null"}, rest}
   end
 
-  defp parse_expression([{:identifier, _, name} | rest]) do
-    {:ok, %Literal{value: name, raw: name}, rest}
+  defp parse_primary([{:heredoc, _, %{content: content}} | rest]) do
+    {:ok, %Literal{value: content, raw: content}, rest}
   end
 
-  defp parse_expression([{:lbrace, _, _} | rest]) do
-    case parse_object(rest, %{}) do
-      {:ok, map, rest2} ->
-        {:ok, %Literal{value: map, raw: "{}"}, rest2}
+  # Identifier followed by ( → function call
+  defp parse_primary([{:identifier, _, name}, {:lparen, _, _} | rest]) do
+    parse_func_args(rest, name, [])
+  end
+
+  # Bare identifier → VarAccess
+  defp parse_primary([{:identifier, _, name} | rest]) do
+    {:ok, %VarAccess{name: name, keys: []}, rest}
+  end
+
+  # Parenthesized expression
+  defp parse_primary([{:lparen, _, _} | rest]) do
+    case parse_expr(rest, 0) do
+      {:ok, expr, [{:rparen, _, _} | rest2]} ->
+        {:ok, expr, rest2}
+
+      {:ok, _, _} ->
+        {:error, :expected_rparen}
 
       {:error, _} = err ->
         err
     end
   end
 
-  defp parse_expression([{:lbracket, _, _} | rest]) do
+  # [ ... ] — list or for-tuple
+  defp parse_primary([{:lbracket, _, _}, {:identifier, _, "for"} | rest]) do
+    parse_for_tuple(rest)
+  end
+
+  defp parse_primary([{:lbracket, _, _} | rest]) do
     case parse_list(rest, []) do
       {:ok, items, rest2} ->
         {:ok, %Literal{value: items, raw: "[]"}, rest2}
@@ -204,12 +354,284 @@ defmodule ExHcl.Parser.Grammar do
     end
   end
 
-  defp parse_expression([unexpected | _]) do
+  # { ... } — object or for-object
+  defp parse_primary([{:lbrace, _, _}, {:identifier, _, "for"} | rest]) do
+    parse_for_object(rest)
+  end
+
+  defp parse_primary([{:lbrace, _, _} | rest]) do
+    case parse_object(rest, %{}) do
+      {:ok, map, rest2} ->
+        {:ok, %Literal{value: map, raw: "{}"}, rest2}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp parse_primary([unexpected | _]) do
     {:error, {:unexpected_expression, unexpected}}
   end
 
-  defp parse_expression([]) do
+  defp parse_primary([]) do
     {:error, :unexpected_end}
+  end
+
+  # ---------------------------------------------------------------------------
+  # Postfix — dot access, index, splat
+  # ---------------------------------------------------------------------------
+
+  defp parse_postfix(expr, [{:dot, _, _}, {:identifier, _, key} | rest]) do
+    parse_postfix(%GetAttr{expr: expr, key: key}, rest)
+  end
+
+  # Splat: expr[*]
+  defp parse_postfix(expr, [{:lbracket, _, _}, {:star, _, _}, {:rbracket, _, _} | rest]) do
+    # After [*], collect optional .key postfix chain to build `each`
+    {each, rest2} = collect_splat_each(rest, nil)
+    parse_postfix(%Splat{expr: expr, type: :attr, each: each}, rest2)
+  end
+
+  # Index: expr[index_expr]
+  defp parse_postfix(expr, [{:lbracket, _, _} | rest]) do
+    case parse_expr(rest, 0) do
+      {:ok, index_expr, [{:rbracket, _, _} | rest2]} ->
+        parse_postfix(%Index{expr: expr, index: index_expr}, rest2)
+
+      {:ok, _, _} ->
+        {:error, :expected_rbracket}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp parse_postfix(expr, tokens), do: {:ok, expr, tokens}
+
+  # Collect .key chain after [*] for Splat.each
+  defp collect_splat_each([{:dot, _, _}, {:identifier, _, key} | rest], nil) do
+    collect_splat_each(rest, key)
+  end
+
+  defp collect_splat_each(tokens, each), do: {each, tokens}
+
+  # ---------------------------------------------------------------------------
+  # Function call arguments
+  # ---------------------------------------------------------------------------
+
+  defp parse_func_args([{:rparen, _, _} | rest], name, acc) do
+    {:ok, %FuncCall{name: name, args: Enum.reverse(acc), expand_final: false}, rest}
+  end
+
+  defp parse_func_args([{:ellipsis, _, _}, {:rparen, _, _} | rest], name, acc) do
+    {:ok, %FuncCall{name: name, args: Enum.reverse(acc), expand_final: true}, rest}
+  end
+
+  defp parse_func_args(tokens, name, acc) do
+    case parse_expr(tokens, 0) do
+      {:ok, arg, [{:comma, _, _} | rest2]} ->
+        parse_func_args(rest2, name, [arg | acc])
+
+      {:ok, arg, [{:ellipsis, _, _}, {:rparen, _, _} | rest2]} ->
+        {:ok, %FuncCall{name: name, args: Enum.reverse([arg | acc]), expand_final: true}, rest2}
+
+      {:ok, arg, [{:rparen, _, _} | rest2]} ->
+        {:ok, %FuncCall{name: name, args: Enum.reverse([arg | acc]), expand_final: false}, rest2}
+
+      {:ok, _, _} ->
+        {:error, :expected_rparen_or_comma_in_func_call}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # For expressions
+  # ---------------------------------------------------------------------------
+
+  # [for v in collection : value_expr]
+  # [for v in collection : value_expr if condition]
+  # [for k, v in collection : value_expr]
+  defp parse_for_tuple(tokens) do
+    case parse_for_vars_and_collection(tokens) do
+      {:ok, key_var, val_var, collection, rest} ->
+        case rest do
+          [{:colon, _, _} | rest2] ->
+            case parse_expr(rest2, 0) do
+              {:ok, value_expr, rest3} ->
+                {condition, rest4} = parse_optional_for_if(rest3)
+
+                case rest4 do
+                  [{:rbracket, _, _} | rest5] ->
+                    {:ok,
+                     %ForExpr{
+                       key_var: key_var,
+                       val_var: val_var,
+                       collection: collection,
+                       value_expr: value_expr,
+                       condition: condition,
+                       is_object: false
+                     }, rest5}
+
+                  _ ->
+                    {:error, :expected_rbracket_in_for}
+                end
+
+              {:error, _} = err ->
+                err
+            end
+
+          _ ->
+            {:error, :expected_colon_in_for}
+        end
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  # {for k, v in collection : key_expr => value_expr}
+  defp parse_for_object(tokens) do
+    case parse_for_vars_and_collection(tokens) do
+      {:ok, key_var, val_var, collection, rest} ->
+        case rest do
+          [{:colon, _, _} | rest2] ->
+            case parse_expr(rest2, 0) do
+              {:ok, key_expr, [{:fat_arrow, _, _} | rest3]} ->
+                case parse_expr(rest3, 0) do
+                  {:ok, value_expr, rest4} ->
+                    {condition, rest5} = parse_optional_for_if(rest4)
+
+                    case rest5 do
+                      [{:rbrace, _, _} | rest6] ->
+                        {:ok,
+                         %ForExpr{
+                           key_var: key_var,
+                           val_var: val_var,
+                           collection: collection,
+                           key_expr: key_expr,
+                           value_expr: value_expr,
+                           condition: condition,
+                           is_object: true
+                         }, rest6}
+
+                      _ ->
+                        {:error, :expected_rbrace_in_for}
+                    end
+
+                  {:error, _} = err ->
+                    err
+                end
+
+              {:ok, _, _} ->
+                {:error, :expected_fat_arrow_in_for_object}
+
+              {:error, _} = err ->
+                err
+            end
+
+          _ ->
+            {:error, :expected_colon_in_for}
+        end
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  # Parse: v in collection  OR  k, v in collection
+  defp parse_for_vars_and_collection([{:identifier, _, var1}, {:comma, _, _}, {:identifier, _, var2}, {:identifier, _, "in"} | rest]) do
+    case parse_expr(rest, 0) do
+      {:ok, collection, rest2} ->
+        {:ok, var1, var2, collection, rest2}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp parse_for_vars_and_collection([{:identifier, _, var1}, {:identifier, _, "in"} | rest]) do
+    case parse_expr(rest, 0) do
+      {:ok, collection, rest2} ->
+        {:ok, nil, var1, collection, rest2}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp parse_for_vars_and_collection(_tokens) do
+    {:error, :invalid_for_expression}
+  end
+
+  defp parse_optional_for_if([{:identifier, _, "if"} | rest]) do
+    case parse_expr(rest, 0) do
+      {:ok, condition, rest2} -> {condition, rest2}
+      _ -> {nil, rest}
+    end
+  end
+
+  defp parse_optional_for_if(tokens), do: {nil, tokens}
+
+  # ---------------------------------------------------------------------------
+  # Template string parsing
+  # ---------------------------------------------------------------------------
+
+  defp parse_template_parts(raw) do
+    # Split on ${...} interpolations
+    # We use a regex to find all ${...} sequences and split around them
+    parts = split_template(raw)
+
+    parts
+    |> Enum.reduce_while({:ok, []}, fn
+      {:string, s}, {:ok, acc} ->
+        {:cont, {:ok, [s | acc]}}
+
+      {:expr, expr_str}, {:ok, acc} ->
+        case Lexer.tokenize(expr_str) do
+          {:ok, tokens, "", _, _, _} ->
+            expr_tokens =
+              tokens
+              |> Enum.reject(fn {type, _, _} -> type in [:newline, :comment, :block_comment] end)
+
+            case parse_expression(expr_tokens) do
+              {:ok, expr, []} ->
+                {:cont, {:ok, [expr | acc]}}
+
+              {:ok, _, remaining} ->
+                {:halt, {:error, {:unexpected_tokens_in_template, remaining}}}
+
+              {:error, _} = err ->
+                {:halt, err}
+            end
+
+          {:error, reason, _, _, _, _} ->
+            {:halt, {:error, {:lexer_error_in_template, reason}}}
+        end
+    end)
+    |> case do
+      {:ok, parts} -> {:ok, Enum.reverse(parts)}
+      {:error, _} = err -> err
+    end
+  end
+
+  defp split_template(raw) do
+    # Use regex to split template string into literal and expression parts
+    # Pattern matches ${ ... } (non-greedy)
+    regex = ~r/\$\{([^}]*)\}/
+
+    case Regex.split(regex, raw, include_captures: true) do
+      parts ->
+        parts
+        |> Enum.reject(&(&1 == ""))
+        |> Enum.map(fn part ->
+          case Regex.run(regex, part) do
+            [_, expr] -> {:expr, expr}
+            nil -> {:string, part}
+          end
+        end)
+    end
   end
 
   # ---------------------------------------------------------------------------

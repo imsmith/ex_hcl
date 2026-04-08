@@ -8,6 +8,19 @@ defmodule ExHcl.Parser.GrammarTest do
   alias ExHcl.Parser.Grammar
   alias ExHcl.{Document, Block, Attr, Literal}
 
+  alias ExHcl.Expr.{
+    BinaryOp,
+    Conditional,
+    ForExpr,
+    FuncCall,
+    GetAttr,
+    Index,
+    Splat,
+    TemplateExpr,
+    UnaryOp,
+    VarAccess
+  }
+
   describe "attributes" do
     test "string attribute" do
       assert {:ok, %Document{body: [attr]}} = Grammar.parse(~s(name = "hello"))
@@ -32,7 +45,7 @@ defmodule ExHcl.Parser.GrammarTest do
 
     test "bare identifier as expression" do
       assert {:ok, %Document{body: [attr]}} = Grammar.parse("type = string")
-      assert %Attr{name: "type", expr: %Literal{value: "string", raw: "string"}} = attr
+      assert %Attr{name: "type", expr: %VarAccess{name: "string", keys: []}} = attr
     end
 
     test "object expression" do
@@ -156,6 +169,96 @@ defmodule ExHcl.Parser.GrammarTest do
         %Block{} -> :block
       end)
       assert attr_names == ["ami", "instance_type", "count", "tags"]
+    end
+  end
+
+  describe "expressions" do
+    test "binary addition" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = 1 + 2")
+      assert %Attr{expr: %BinaryOp{op: :add, left: %Literal{value: 1}, right: %Literal{value: 2}}} = attr
+    end
+
+    test "variable dot access" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = var.region")
+      assert %Attr{expr: %GetAttr{expr: %VarAccess{name: "var"}, key: "region"}} = attr
+    end
+
+    test "function call" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = upper(var.name)")
+      assert %Attr{expr: %FuncCall{name: "upper", args: [%GetAttr{expr: %VarAccess{name: "var"}, key: "name"}]}} = attr
+    end
+
+    test "conditional ternary" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse(~s(x = true ? "large" : "small"))
+
+      assert %Attr{
+               expr: %Conditional{
+                 condition: %Literal{value: true},
+                 true_expr: %Literal{value: "large"},
+                 false_expr: %Literal{value: "small"}
+               }
+             } = attr
+    end
+
+    test "for tuple expression" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = [for s in var.subnets : s.cidr]")
+      assert %Attr{expr: %ForExpr{val_var: "s", is_object: false}} = attr
+    end
+
+    test "for object expression" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = {for k, v in var.map : k => upper(v)}")
+      assert %Attr{expr: %ForExpr{key_var: "k", val_var: "v", is_object: true}} = attr
+    end
+
+    test "index access" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = var.list[0]")
+      assert %Attr{expr: %Index{expr: %GetAttr{expr: %VarAccess{name: "var"}, key: "list"}, index: %Literal{value: 0}}} = attr
+    end
+
+    test "unary negate" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = -5")
+      assert %Attr{expr: %UnaryOp{op: :negate, operand: %Literal{value: 5}}} = attr
+    end
+
+    test "unary not" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = !true")
+      assert %Attr{expr: %UnaryOp{op: :not, operand: %Literal{value: true}}} = attr
+    end
+
+    test "template string interpolation" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse(~s(x = "Hello, ${var.name}!"))
+      assert %Attr{expr: %TemplateExpr{parts: ["Hello, ", %GetAttr{expr: %VarAccess{name: "var"}, key: "name"}, "!"]}} = attr
+    end
+
+    test "operator precedence: multiplication before addition" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = 1 + 2 * 3")
+
+      assert %Attr{
+               expr: %BinaryOp{
+                 op: :add,
+                 left: %Literal{value: 1},
+                 right: %BinaryOp{op: :multiply, left: %Literal{value: 2}, right: %Literal{value: 3}}
+               }
+             } = attr
+    end
+
+    test "splat expression" do
+      assert {:ok, %Document{body: [attr]}} = Grammar.parse("x = aws_instance.web[*].id")
+
+      assert %Attr{
+               expr: %Splat{
+                 expr: %GetAttr{expr: %VarAccess{name: "aws_instance"}, key: "web"},
+                 type: :attr,
+                 each: "id"
+               }
+             } = attr
+    end
+
+    test "expressions fixture file parses successfully" do
+      input = File.read!(Path.join([__DIR__, "..", "..", "fixtures", "expressions.hcl"]))
+      assert {:ok, %Document{body: [block]}} = Grammar.parse(input)
+      assert %Block{type: "resource"} = block
+      assert length(block.body) == 14
     end
   end
 end
