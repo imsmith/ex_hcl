@@ -32,7 +32,7 @@ defmodule ExHcl.MixProject do
   defp docs do
     [
       main: "ExHcl",
-      extras: ["demo.livemd"],
+      extras: ["docs/guide.md", "demo.livemd"],
       groups_for_modules: [
         "Data Model": [
           ExHcl.Document,
