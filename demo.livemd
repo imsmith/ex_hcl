@@ -1,0 +1,402 @@
+# ExHcl: HCL as Information Software
+
+```elixir
+Mix.install([
+  {:ex_hcl, path: "."},
+  {:kino, "~> 0.14"}
+])
+```
+
+## The Premise
+
+HCL is infrastructure data trapped in text files. ExHcl turns it into native Elixir
+data structures you can see, query, transform, and write back -- without losing a
+single comment or whitespace choice.
+
+Paste any HCL below, or use the default Terraform config.
+
+```elixir
+default_hcl = ~S"""
+terraform {
+  required_version = ">= 1.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 4.0"
+    }
+  }
+}
+
+# Configure the AWS Provider
+provider "aws" {
+  region = "us-east-1"
+}
+
+# Web server fleet
+resource "aws_instance" "web" {
+  ami           = "ami-0c55b159cbfafe1f0"
+  instance_type = "t3.micro"
+  count         = 3
+
+  tags = {
+    Name        = "web-server"
+    Environment = "production"
+    ManagedBy   = "terraform"
+  }
+}
+
+resource "aws_instance" "api" {
+  ami           = "ami-0c55b159cbfafe1f0"
+  instance_type = "t3.small"
+  count         = 2
+
+  tags = {
+    Name        = "api-server"
+    Environment = "production"
+    ManagedBy   = "terraform"
+  }
+}
+
+resource "aws_security_group" "web" {
+  name        = "web-sg"
+  description = "Allow HTTP and HTTPS"
+
+  ingress = {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = "0.0.0.0/0"
+  }
+}
+
+output "web_instance_ids" {
+  value       = aws_instance.web.id
+  description = "IDs of the web server instances"
+}
+
+output "api_instance_ids" {
+  value       = aws_instance.api.id
+  description = "IDs of the API server instances"
+}
+"""
+
+input = Kino.Input.textarea("Paste HCL here (or leave empty for default)", default: default_hcl)
+```
+
+## 1. Parse: Text Becomes Structure
+
+The parser reads HCL text and produces a document tree -- every block, attribute,
+comment, and expression preserved as an Elixir struct.
+
+```elixir
+hcl_text = case Kino.Input.read(input) do
+  "" -> default_hcl
+  text -> text
+end
+
+{:ok, doc} = ExHcl.parse(hcl_text)
+
+Kino.Tree.new(doc)
+```
+
+That tree is the literal representation -- nothing discarded, nothing interpreted.
+Every node is a plain Elixir struct you can pattern match on.
+
+```elixir
+# What's in this document?
+for node <- doc do
+  case node do
+    %ExHcl.Block{type: type, labels: labels} ->
+      label_str = Enum.join(labels, " / ")
+      if label_str == "", do: "block: #{type}", else: "block: #{type} #{label_str}"
+
+    %ExHcl.Attr{name: name} ->
+      "attr: #{name}"
+
+    %ExHcl.Comment{text: text} ->
+      "comment: #{text}"
+  end
+end
+|> Enum.with_index(1)
+|> Enum.map(fn {desc, i} -> "#{i}. #{desc}" end)
+|> Enum.join("\n")
+|> Kino.Markdown.new()
+```
+
+## 2. Decode: Structure Becomes Data
+
+Decoding evaluates the tree into plain Elixir maps -- the same way you'd
+use `Jason.decode!` on JSON. Blocks nest by type and labels.
+
+```elixir
+{:ok, decoded} = ExHcl.decode(hcl_text)
+
+Kino.Tree.new(decoded)
+```
+
+Now it's just maps. Query it the way you'd query any Elixir map:
+
+```elixir
+resources = Map.get(decoded, "resource", %{})
+
+resource_summary =
+  for {type, instances} <- resources, {name, attrs} <- instances do
+    %{
+      "Type" => type,
+      "Name" => name,
+      "Instance Type" => Map.get(attrs, "instance_type", "-"),
+      "AMI" => Map.get(attrs, "ami", "-"),
+      "Count" => Map.get(attrs, "count", 1)
+    }
+  end
+
+Kino.DataTable.new(resource_summary, name: "Resources")
+```
+
+## 3. Navigate: Paths Into the Tree
+
+The document tree implements `Access`, so `get_in` and `put_in` work
+just like they do on maps -- but they navigate through block types and labels.
+
+```elixir
+# Reach into the tree: type -> label -> label -> attribute
+ami = get_in(doc, ["resource", "aws_instance", "web", "ami"])
+
+Kino.Markdown.new("""
+**Path:** `resource > aws_instance > web > ami`
+
+**Value:** `#{inspect(ami)}`
+
+The raw AST node preserves the original text (`#{ami.raw}`) alongside the
+native Elixir value (`#{inspect(ami.value)}`).
+""")
+```
+
+```elixir
+# Modify in place -- change the AMI for the web instances
+updated_doc = put_in(doc,
+  ["resource", "aws_instance", "web", "ami"],
+  %ExHcl.Literal{value: "ami-0abcdef1234567890", raw: ~s("ami-0abcdef1234567890")}
+)
+
+# Verify the change
+new_ami = get_in(updated_doc, ["resource", "aws_instance", "web", "ami"])
+
+Kino.Markdown.new("""
+**Before:** `#{inspect(ami.value)}`
+**After:** `#{inspect(new_ami.value)}`
+
+One `put_in` call. The rest of the document -- comments, formatting,
+other resources -- untouched.
+""")
+```
+
+## 4. Walk and Transform: Bulk Operations
+
+`ExHcl.walk` visits every node in the tree. Use it for bulk transformations
+that would be tedious with `put_in`.
+
+```elixir
+# Upgrade every instance type from t3 to t3a (ARM-based, cheaper)
+migrated = ExHcl.walk(doc, fn
+  %ExHcl.Attr{name: "instance_type", expr: %ExHcl.Literal{value: type} = lit} = attr
+  when is_binary(type) ->
+    new_type = String.replace(type, "t3.", "t3a.")
+    %{attr | expr: %{lit | value: new_type, raw: ~s("#{new_type}")}}
+
+  node -> node
+end)
+
+# Show what changed
+{:ok, original_decoded} = ExHcl.Decoder.decode(doc)
+{:ok, migrated_decoded} = ExHcl.Decoder.decode(migrated)
+
+changes =
+  for {type, instances} <- Map.get(original_decoded, "resource", %{}),
+      {name, attrs} <- instances,
+      old_it = Map.get(attrs, "instance_type"),
+      new_it = get_in(migrated_decoded, ["resource", type, name, "instance_type"]),
+      old_it != new_it do
+    %{"Resource" => "#{type}.#{name}", "Before" => old_it, "After" => new_it}
+  end
+
+if changes == [] do
+  Kino.Markdown.new("*No instance_type changes found in this config.*")
+else
+  Kino.DataTable.new(changes, name: "Instance Type Migration")
+end
+```
+
+## 5. Templatize: Config Becomes Reusable
+
+`to_template` extracts every literal value into a named variable,
+producing a template and a manifest of what needs to be filled in.
+
+```elixir
+{template, variables} = ExHcl.to_template(doc)
+
+var_table =
+  variables
+  |> Enum.map(fn {path, %{type: type, example: example}} ->
+    %{
+      "Variable" => Enum.join(path, "."),
+      "Type" => to_string(type),
+      "Example Value" => inspect(example)
+    }
+  end)
+  |> Enum.sort_by(& &1["Variable"])
+
+Kino.DataTable.new(var_table, name: "Template Variables")
+```
+
+```elixir
+# Fill the template with new values -- just supply the ones you want to change
+fill_values =
+  variables
+  |> Enum.map(fn {path, %{example: example}} ->
+    var_name = Enum.join(path, "_")
+    {var_name, example}
+  end)
+  |> Map.new()
+
+{:ok, filled} = ExHcl.fill_template(template, fill_values)
+{:ok, filled_text} = ExHcl.encode(filled)
+
+Kino.Markdown.new("""
+```hcl
+#{filled_text}
+```
+""")
+```
+
+## 6. Round-Trip: Nothing Lost
+
+Parse, modify, encode. The output is valid HCL that preserves
+comments, block ordering, and structure.
+
+```elixir
+# Start from the migrated document (t3 -> t3a change from earlier)
+{:ok, output_text} = ExHcl.encode(migrated)
+
+Kino.Markdown.new("""
+```hcl
+#{output_text}
+```
+""")
+```
+
+```elixir
+# Prove it: re-parse the output and compare
+{:ok, reparsed} = ExHcl.parse(output_text)
+{:ok, reparsed_decoded} = ExHcl.Decoder.decode(reparsed)
+
+# Same structure?
+original_resources = Map.keys(Map.get(migrated_decoded, "resource", %{})) |> Enum.sort()
+reparsed_resources = Map.keys(Map.get(reparsed_decoded, "resource", %{})) |> Enum.sort()
+
+Kino.Markdown.new("""
+**Original resource types:** #{inspect(original_resources)}
+**Round-tripped resource types:** #{inspect(reparsed_resources)}
+**Match:** #{original_resources == reparsed_resources}
+""")
+```
+
+## 7. JSON Interop: Same Data, Different Syntax
+
+HCL has a JSON representation. ExHcl parses both into the same document tree.
+
+```elixir
+json_input = """
+{"resource": {"aws_instance": {"web": {"ami": "ami-abc123", "instance_type": "t2.micro", "count": 3}}}}
+"""
+
+{:ok, json_doc} = ExHcl.parse(json_input, format: :json)
+{:ok, json_decoded} = ExHcl.Decoder.decode(json_doc)
+
+# Encode the JSON-originated document as native HCL
+{:ok, as_hcl} = ExHcl.encode(json_doc)
+
+Kino.Markdown.new("""
+**From JSON:**
+```json
+#{String.trim(json_input)}
+```
+
+**Decoded to Elixir:**
+```elixir
+#{inspect(json_decoded, pretty: true)}
+```
+
+**Encoded as native HCL:**
+```hcl
+#{as_hcl}
+```
+
+Same data. Different syntax. One API.
+""")
+```
+
+## 8. Surgical Queries: Find What Matters
+
+Combine `Enumerable` and pattern matching to answer questions
+about your infrastructure.
+
+```elixir
+# What tags are applied across all resources?
+all_tags =
+  Enum.flat_map(doc, fn
+    %ExHcl.Block{type: "resource", labels: [type, name], body: body} ->
+      body
+      |> Enum.filter(&match?(%ExHcl.Attr{name: "tags"}, &1))
+      |> Enum.flat_map(fn %ExHcl.Attr{expr: %ExHcl.Literal{value: tags}} when is_map(tags) ->
+        Enum.map(tags, fn {k, v} ->
+          display_val = case v do
+            %ExHcl.Literal{value: val} -> inspect(val)
+            other -> inspect(other)
+          end
+          %{"Resource" => "#{type}.#{name}", "Tag" => k, "Value" => display_val}
+        end)
+        _ -> []
+      end)
+
+    _ -> []
+  end)
+
+if all_tags == [] do
+  Kino.Markdown.new("*No tags found in this config.*")
+else
+  Kino.DataTable.new(all_tags, name: "Tags Across All Resources")
+end
+```
+
+```elixir
+# Which outputs reference which resources?
+outputs =
+  Enum.flat_map(doc, fn
+    %ExHcl.Block{type: "output", labels: [name], body: body} ->
+      body
+      |> Enum.filter(&match?(%ExHcl.Attr{name: "value"}, &1))
+      |> Enum.map(fn attr ->
+        {:ok, encoded} = ExHcl.Encoder.encode(%ExHcl.Document{body: [
+          %ExHcl.Attr{attr | name: "_"}
+        ]})
+        ref = encoded |> String.trim() |> String.replace("_ = ", "")
+        %{"Output" => name, "References" => ref}
+      end)
+
+    _ -> []
+  end)
+
+if outputs == [] do
+  Kino.Markdown.new("*No outputs found in this config.*")
+else
+  Kino.DataTable.new(outputs, name: "Output References")
+end
+```
+
+---
+
+*ExHcl treats HCL the way Jason treats JSON -- as native data.
+Parse it, query it, change it, write it back. No string munging.
+No regex. No compromises.*
