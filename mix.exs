@@ -22,7 +22,8 @@ defmodule ExHcl.MixProject do
 
   defp deps do
     [
-      {:nimble_parsec, "~> 1.4"}
+      {:nimble_parsec, "~> 1.4"},
+      {:jason, "~> 1.4"}
     ]
   end
 end

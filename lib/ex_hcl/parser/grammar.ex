@@ -26,6 +26,15 @@ defmodule ExHcl.Parser.Grammar do
   alias ExHcl.Parser.{Lexer, CommentAttacher}
 
   @doc """
+  Parse the contents of a template string (the `${}` interpolations)
+  into a list of parts suitable for `%TemplateExpr{}`.
+
+  Returns `{:ok, parts}` or `{:error, reason}`.
+  """
+  @spec parse_template(String.t()) :: {:ok, list()} | {:error, term()}
+  def parse_template(raw), do: parse_template_parts(raw)
+
+  @doc """
   Parse an HCL string into a `%Document{}`.
 
   Returns `{:ok, %Document{}}` or `{:error, reason}`.

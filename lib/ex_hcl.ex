@@ -9,7 +9,7 @@ defmodule ExHcl do
 
   alias ExHcl.Document
 
-  @type parse_opt :: {:filename, String.t()}
+  @type parse_opt :: {:filename, String.t()} | {:format, :hcl | :json}
   @type encode_opt :: {:indent, non_neg_integer()}
 
   @doc """
@@ -18,11 +18,28 @@ defmodule ExHcl do
   ## Options
 
   - `:filename` — used only in error messages; defaults to `"<input>"`.
+  - `:format`   — `:hcl`, `:json`, or `nil` for auto-detection.
+
+  When format is not specified, auto-detection checks whether the input
+  starts with `{"` (after stripping leading whitespace) and routes to
+  the JSON parser if so.
   """
   @spec parse(String.t(), [parse_opt()]) :: {:ok, Document.t()} | {:error, term()}
-  def parse(source, _opts \\ []) do
-    # For now, always use Grammar.parse (JSON support comes in Task 15)
-    ExHcl.Parser.Grammar.parse(source)
+  def parse(source, opts \\ []) do
+    case Keyword.get(opts, :format) do
+      :json ->
+        ExHcl.Json.parse(source)
+
+      :hcl ->
+        ExHcl.Parser.Grammar.parse(source)
+
+      nil ->
+        if source |> String.trim_leading() |> String.starts_with?("{\"") do
+          ExHcl.Json.parse(source)
+        else
+          ExHcl.Parser.Grammar.parse(source)
+        end
+    end
   end
 
   @doc """
