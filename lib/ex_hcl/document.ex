@@ -8,6 +8,20 @@ defmodule ExHcl.Document do
 
   Implements the `Access` behaviour so that `get_in/2`, `put_in/3`, and
   `update_in/3` work naturally on the document tree.
+
+  Also implements `Enumerable`, so `Enum.map/2`, `Enum.filter/2`, etc.
+  iterate over top-level body elements.
+
+  ## Examples
+
+      iex> {:ok, doc} = ExHcl.parse("x = 1")
+      iex> Enum.count(doc)
+      1
+
+      iex> {:ok, doc} = ExHcl.parse(~s(name = "hi"))
+      iex> get_in(doc, ["name"]).value
+      "hi"
+
   """
 
   @behaviour Access

@@ -23,6 +23,15 @@ defmodule ExHcl.Encoder do
 
   @doc """
   Encode a document tree to an HCL2 string.
+
+  ## Examples
+
+      iex> alias ExHcl.{Document, Attr, Literal}
+      iex> doc = %Document{body: [%Attr{name: "x", expr: %Literal{value: 1, raw: "1"}}]}
+      iex> {:ok, text} = ExHcl.Encoder.encode(doc)
+      iex> text
+      "x = 1\\n"
+
   """
   @spec encode(Document.t()) :: {:ok, String.t()}
   def encode(%Document{} = doc) do

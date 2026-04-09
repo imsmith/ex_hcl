@@ -2,6 +2,12 @@ defmodule ExHclTest do
   @moduledoc false
   use ExUnit.Case, async: true
 
+  doctest ExHcl
+  doctest ExHcl.Document
+  doctest ExHcl.Decoder
+  doctest ExHcl.Encoder
+  doctest ExHcl.Parser.Grammar
+
   alias ExHcl.{Attr, Block, Document, Literal, Unevaluated}
 
   @fixture_path "test/fixtures/terraform.hcl"

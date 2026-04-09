@@ -38,6 +38,14 @@ defmodule ExHcl.Parser.Grammar do
   Parse an HCL string into a `%Document{}`.
 
   Returns `{:ok, %Document{}}` or `{:error, reason}`.
+
+  ## Examples
+
+      iex> {:ok, doc} = ExHcl.Parser.Grammar.parse(~s(x = 1))
+      iex> [attr] = doc.body
+      iex> attr.name
+      "x"
+
   """
   @spec parse(String.t()) :: {:ok, Document.t()} | {:error, term()}
   def parse(input) when is_binary(input) do

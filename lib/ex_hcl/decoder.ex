@@ -34,6 +34,15 @@ defmodule ExHcl.Decoder do
 
     * `:vars` — a map of variable bindings for expression evaluation
     * `:functions` — a map of function name strings to callable functions
+
+  ## Examples
+
+      iex> alias ExHcl.{Document, Attr, Literal}
+      iex> doc = %Document{body: [%Attr{name: "x", expr: %Literal{value: 42}}]}
+      iex> {:ok, map} = ExHcl.Decoder.decode(doc)
+      iex> map
+      %{"x" => 42}
+
   """
   @spec decode(Document.t(), [opt()]) :: {:ok, map()}
   def decode(%Document{body: body}, opts \\ []) do

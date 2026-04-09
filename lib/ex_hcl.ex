@@ -23,6 +23,21 @@ defmodule ExHcl do
   When format is not specified, auto-detection checks whether the input
   starts with `{"` (after stripping leading whitespace) and routes to
   the JSON parser if so.
+
+  ## Examples
+
+      iex> {:ok, doc} = ExHcl.parse(~s(name = "hello"))
+      iex> [attr] = doc.body
+      iex> attr.name
+      "name"
+      iex> attr.expr.value
+      "hello"
+
+      iex> {:ok, doc} = ExHcl.parse(~s({"name": "hello"}), format: :json)
+      iex> [attr] = doc.body
+      iex> attr.name
+      "name"
+
   """
   @spec parse(String.t(), [parse_opt()]) :: {:ok, Document.t()} | {:error, term()}
   def parse(source, opts \\ []) do
@@ -43,7 +58,21 @@ defmodule ExHcl do
   end
 
   @doc """
-  Decode (parse + validate) HCL2 source text into an `ExHcl.Document`.
+  Parse and decode HCL2 source text into plain Elixir maps.
+
+  Blocks nest by type and labels.  Expressions are evaluated when
+  `vars` and/or `functions` are provided.
+
+  ## Examples
+
+      iex> {:ok, map} = ExHcl.decode(~s(region = "us-east-1"))
+      iex> map
+      %{"region" => "us-east-1"}
+
+      iex> {:ok, map} = ExHcl.decode(~s(count = 3))
+      iex> map
+      %{"count" => 3}
+
   """
   @spec decode(String.t(), [parse_opt()]) :: {:ok, map()} | {:error, term()}
   def decode(source, opts \\ []) do
@@ -54,6 +83,14 @@ defmodule ExHcl do
 
   @doc """
   Encode an `ExHcl.Document` to an HCL2 string.
+
+  ## Examples
+
+      iex> {:ok, doc} = ExHcl.parse(~s(name = "hello"))
+      iex> {:ok, text} = ExHcl.encode(doc)
+      iex> text
+      "name = \\"hello\\"\\n"
+
   """
   @spec encode(Document.t()) :: {:ok, String.t()} | {:error, term()}
   def encode(%Document{} = doc) do
@@ -73,6 +110,19 @@ defmodule ExHcl do
 
   `fun` receives each body node (Attr or Block) and should return a
   replacement node.  Block bodies are recursed into automatically.
+
+  ## Examples
+
+      iex> {:ok, doc} = ExHcl.parse("x = 1\\ny = 2")
+      iex> updated = ExHcl.walk(doc, fn
+      ...>   %ExHcl.Attr{name: "x"} = attr ->
+      ...>     %{attr | expr: %ExHcl.Literal{value: 99, raw: "99"}}
+      ...>   node -> node
+      ...> end)
+      iex> [x_attr | _] = updated.body
+      iex> x_attr.expr.value
+      99
+
   """
   @spec walk(Document.t(), (term() -> term())) :: Document.t()
   def walk(%Document{body: body} = doc, fun) do
@@ -98,13 +148,34 @@ defmodule ExHcl do
 
   Returns `{template_doc, variables}` where `template_doc` has all literal
   attribute values replaced by `var.<var_name>` interpolations and `variables`
-  is a map of `%{var_name => %{type: type, example: value}}`.
+  is a map of `%{path_list => %{type: type, example: value}}`.
+
+  ## Examples
+
+      iex> {:ok, doc} = ExHcl.parse(~s(region = "us-east-1"))
+      iex> {_tmpl, vars} = ExHcl.to_template(doc)
+      iex> vars[["region"]]
+      %{type: :string, example: "us-east-1"}
+
   """
   @spec to_template(Document.t()) :: {Document.t(), map()}
   def to_template(%Document{} = doc), do: ExHcl.Template.to_template(doc)
 
   @doc """
   Fill template variables in an `ExHcl.Document` with values from `values`.
+
+  Values are keyed by the underscore-joined variable name (e.g., `"region"`
+  for a top-level attr, `"resource_aws_instance_web_ami"` for a nested one).
+
+  ## Examples
+
+      iex> {:ok, doc} = ExHcl.parse(~s(region = "us-east-1"))
+      iex> {tmpl, _vars} = ExHcl.to_template(doc)
+      iex> {:ok, filled} = ExHcl.fill_template(tmpl, %{"region" => "eu-west-1"})
+      iex> [attr] = filled.body
+      iex> attr.expr.value
+      "eu-west-1"
+
   """
   @spec fill_template(Document.t(), map()) :: {:ok, Document.t()} | {:error, term()}
   def fill_template(%Document{} = doc, values), do: ExHcl.Template.fill_template(doc, values)
