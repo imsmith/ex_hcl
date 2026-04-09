@@ -41,6 +41,16 @@ defmodule ExHcl do
   """
   @spec parse(String.t(), [parse_opt()]) :: {:ok, Document.t()} | {:error, term()}
   def parse(source, opts \\ []) do
+    max = ExHcl.Limits.max_input_bytes()
+
+    if byte_size(source) > max do
+      {:error, {:input_too_large, byte_size(source), max}}
+    else
+      parse_checked(source, opts)
+    end
+  end
+
+  defp parse_checked(source, opts) do
     case Keyword.get(opts, :format) do
       :json ->
         ExHcl.Json.parse(source)

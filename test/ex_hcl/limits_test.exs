@@ -2,6 +2,25 @@ defmodule ExHcl.LimitsTest do
   @moduledoc false
   use ExUnit.Case, async: true
 
+  describe "max input bytes" do
+    test "rejects input exceeding byte limit" do
+      original = Application.get_env(:ex_hcl, :max_input_bytes)
+      Application.put_env(:ex_hcl, :max_input_bytes, 50)
+
+      try do
+        big = String.duplicate("x = 1\n", 20)
+        assert {:error, {:input_too_large, _, 50}} = ExHcl.parse(big)
+      after
+        if original, do: Application.put_env(:ex_hcl, :max_input_bytes, original),
+          else: Application.delete_env(:ex_hcl, :max_input_bytes)
+      end
+    end
+
+    test "accepts input within byte limit" do
+      assert {:ok, _} = ExHcl.parse("x = 1")
+    end
+  end
+
   describe "max nesting depth" do
     test "rejects deeply nested blocks" do
       # Build HCL with 110 nesting levels

@@ -6,16 +6,23 @@ defmodule ExHcl.Limits do
   Override via application config:
 
       config :ex_hcl,
+        max_input_bytes: 10_485_760,
         max_nesting_depth: 100,
         max_heredoc_bytes: 10_485_760,
         max_for_iterations: 100_000,
         max_template_depth: 100
   """
 
+  @default_max_input_bytes 10_485_760
   @default_max_nesting_depth 100
   @default_max_heredoc_bytes 10_485_760
   @default_max_for_iterations 100_000
   @default_max_template_depth 100
+
+  @doc "Maximum input size in bytes for `ExHcl.parse/2`."
+  def max_input_bytes do
+    Application.get_env(:ex_hcl, :max_input_bytes, @default_max_input_bytes)
+  end
 
   @doc "Maximum nesting depth for blocks and expressions."
   def max_nesting_depth do

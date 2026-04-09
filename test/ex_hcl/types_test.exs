@@ -118,4 +118,41 @@ defmodule ExHcl.TypesTest do
                ExHcl.Types.validate(:nonexistent, "value")
     end
   end
+
+  describe "unregister/1" do
+    test "removes a custom type" do
+      ExHcl.Types.register(:temp, fn _ -> true end)
+      assert :ok = ExHcl.Types.validate(:temp, "x")
+
+      ExHcl.Types.unregister(:temp)
+      assert {:error, _} = ExHcl.Types.validate(:temp, "x")
+    end
+
+    test "can remove a built-in type" do
+      assert :ok = ExHcl.Types.validate(:string, "hi")
+
+      ExHcl.Types.unregister(:string)
+      assert {:error, _} = ExHcl.Types.validate(:string, "hi")
+    end
+  end
+
+  describe "reset/0" do
+    test "restores built-in types after custom registrations" do
+      ExHcl.Types.register(:custom, fn _ -> true end)
+      assert :ok = ExHcl.Types.validate(:custom, "x")
+
+      ExHcl.Types.reset()
+      assert {:error, _} = ExHcl.Types.validate(:custom, "x")
+      # Built-ins still work
+      assert :ok = ExHcl.Types.validate(:string, "hi")
+    end
+
+    test "restores built-in types after removal" do
+      ExHcl.Types.unregister(:string)
+      assert {:error, _} = ExHcl.Types.validate(:string, "hi")
+
+      ExHcl.Types.reset()
+      assert :ok = ExHcl.Types.validate(:string, "hi")
+    end
+  end
 end

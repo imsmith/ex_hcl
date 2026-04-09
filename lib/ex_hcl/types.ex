@@ -51,6 +51,22 @@ defmodule ExHcl.Types do
   end
 
   @doc """
+  Remove a registered type.  Built-in types can be removed too.
+  """
+  @spec unregister(atom()) :: :ok
+  def unregister(type_name) when is_atom(type_name) do
+    Agent.update(__MODULE__, &Map.delete(&1, type_name))
+  end
+
+  @doc """
+  Reset the registry to built-in types only, removing all custom registrations.
+  """
+  @spec reset() :: :ok
+  def reset do
+    Agent.update(__MODULE__, fn _ -> builtin_types() end)
+  end
+
+  @doc """
   Validate a value against a registered type.
 
   Returns `:ok` on success, `{:error, reason}` on failure or unknown type.
