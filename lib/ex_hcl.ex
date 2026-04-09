@@ -20,31 +20,61 @@ defmodule ExHcl do
   - `:filename` — used only in error messages; defaults to `"<input>"`.
   """
   @spec parse(String.t(), [parse_opt()]) :: {:ok, Document.t()} | {:error, term()}
-  def parse(_source, _opts \\ []), do: {:error, :not_implemented}
+  def parse(source, _opts \\ []) do
+    # For now, always use Grammar.parse (JSON support comes in Task 15)
+    ExHcl.Parser.Grammar.parse(source)
+  end
 
   @doc """
   Decode (parse + validate) HCL2 source text into an `ExHcl.Document`.
   """
-  @spec decode(String.t(), [parse_opt()]) :: {:ok, Document.t()} | {:error, term()}
-  def decode(_source, _opts \\ []), do: {:error, :not_implemented}
+  @spec decode(String.t(), [parse_opt()]) :: {:ok, map()} | {:error, term()}
+  def decode(source, opts \\ []) do
+    with {:ok, doc} <- parse(source, opts) do
+      ExHcl.Decoder.decode(doc, opts)
+    end
+  end
 
   @doc """
   Encode an `ExHcl.Document` to an HCL2 string.
   """
   @spec encode(Document.t()) :: {:ok, String.t()} | {:error, term()}
-  def encode(_document), do: {:error, :not_implemented}
+  def encode(%Document{} = doc) do
+    ExHcl.Encoder.encode(doc)
+  end
 
   @doc """
   Encode an `ExHcl.Document` to an iodata representation.
   """
   @spec encode_to_iodata(Document.t()) :: {:ok, iodata()} | {:error, term()}
-  def encode_to_iodata(_document), do: {:error, :not_implemented}
+  def encode_to_iodata(%Document{} = doc) do
+    ExHcl.Encoder.to_iodata(doc)
+  end
 
   @doc """
   Walk every node in an `ExHcl.Document`, calling `fun` on each.
+
+  `fun` receives each body node (Attr or Block) and should return a
+  replacement node.  Block bodies are recursed into automatically.
   """
-  @spec walk(Document.t(), (term() -> term())) :: {:ok, Document.t()} | {:error, term()}
-  def walk(_document, _fun), do: {:error, :not_implemented}
+  @spec walk(Document.t(), (term() -> term())) :: Document.t()
+  def walk(%Document{body: body} = doc, fun) do
+    %{doc | body: walk_nodes(body, fun)}
+  end
+
+  defp walk_nodes(nodes, fun) do
+    Enum.map(nodes, fn node ->
+      node = fun.(node)
+
+      case node do
+        %ExHcl.Block{body: body} = block ->
+          %{block | body: walk_nodes(body, fun)}
+
+        other ->
+          other
+      end
+    end)
+  end
 
   @doc """
   Convert an `ExHcl.Document` to a template representation.
