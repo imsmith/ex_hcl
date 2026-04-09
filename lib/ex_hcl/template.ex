@@ -57,8 +57,9 @@ defmodule ExHcl.Template do
       parts: [%VarAccess{name: "var", keys: [var_name]}]
     }
 
+    full_path = path ++ [name]
     new_attr = %{attr | expr: template_expr, meta: Map.put(attr.meta, :expected_type, type)}
-    new_acc = Map.put(acc, var_name, %{type: type, example: value})
+    new_acc = Map.put(acc, full_path, %{type: type, example: value})
     {new_attr, new_acc}
   end
 

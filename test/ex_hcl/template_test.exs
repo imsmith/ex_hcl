@@ -32,8 +32,8 @@ defmodule ExHcl.TemplateTest do
              }
 
       assert vars == %{
-               "region" => %{type: :string, example: "us-east-1"},
-               "count" => %{type: :number, example: 3}
+               ["region"] => %{type: :string, example: "us-east-1"},
+               ["count"] => %{type: :number, example: 3}
              }
     end
 
@@ -63,9 +63,9 @@ defmodule ExHcl.TemplateTest do
 
       {_tmpl, vars} = Template.to_template(doc)
 
-      assert Map.has_key?(vars, "resource_aws_instance_web_ami")
-      assert Map.has_key?(vars, "resource_aws_instance_web_instance_type")
-      assert vars["resource_aws_instance_web_ami"] == %{type: :string, example: "ami-12345"}
+      assert Map.has_key?(vars, ["resource", "aws_instance", "web", "ami"])
+      assert Map.has_key?(vars, ["resource", "aws_instance", "web", "instance_type"])
+      assert vars[["resource", "aws_instance", "web", "ami"]] == %{type: :string, example: "ami-12345"}
     end
 
     test "preserves non-literal expressions unchanged" do
@@ -103,7 +103,7 @@ defmodule ExHcl.TemplateTest do
       assert %TemplateExpr{} = name_attr.expr
       assert ref_attr.expr == var_expr
       assert map_size(vars) == 1
-      assert Map.has_key?(vars, "name")
+      assert Map.has_key?(vars, ["name"])
     end
 
     test "handles all literal types" do
@@ -120,12 +120,12 @@ defmodule ExHcl.TemplateTest do
 
       {_tmpl, vars} = Template.to_template(doc)
 
-      assert vars["s"].type == :string
-      assert vars["i"].type == :number
-      assert vars["f"].type == :number
-      assert vars["b"].type == :bool
-      assert vars["lst"].type == :list
-      assert vars["m"].type == :map
+      assert vars[["s"]].type == :string
+      assert vars[["i"]].type == :number
+      assert vars[["f"]].type == :number
+      assert vars[["b"]].type == :bool
+      assert vars[["lst"]].type == :list
+      assert vars[["m"]].type == :map
     end
   end
 
@@ -266,7 +266,7 @@ defmodule ExHcl.TemplateTest do
 
       fill_values =
         vars
-        |> Enum.map(fn {k, %{example: v}} -> {k, v} end)
+        |> Enum.map(fn {path, %{example: v}} -> {Enum.join(path, "_"), v} end)
         |> Map.new()
 
       assert {:ok, filled} = ExHcl.fill_template(tmpl, fill_values)

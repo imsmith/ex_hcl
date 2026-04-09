@@ -182,7 +182,7 @@ defmodule ExHclTest do
       {:ok, doc} = ExHcl.parse(~s(x = 1\n))
       {tmpl, vars} = ExHcl.to_template(doc)
       assert %ExHcl.Document{} = tmpl
-      assert %{"x" => %{type: :number, example: 1}} = vars
+      assert %{["x"] => %{type: :number, example: 1}} = vars
     end
 
     test "fill_template populates template variables" do
@@ -247,8 +247,8 @@ defmodule ExHclTest do
       assert %Document{} = tmpl
 
       # Verify variables map has expected entries
-      assert Map.has_key?(vars, "provider_aws_region")
-      assert %{type: :string, example: "us-east-1"} = vars["provider_aws_region"]
+      assert Map.has_key?(vars, ["provider", "aws", "region"])
+      assert %{type: :string, example: "us-east-1"} = vars[["provider", "aws", "region"]]
 
       # Fill template with the original values
       {:ok, filled} = ExHcl.fill_template(tmpl, %{"provider_aws_region" => "us-east-1"})

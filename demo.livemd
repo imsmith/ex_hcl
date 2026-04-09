@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:ex_hcl, path: "."},
+  {:ex_hcl, path: "/home/imsmith/github/ex_hcl"},
   {:kino, "~> 0.14"}
 ])
 ```
@@ -264,8 +264,10 @@ fill_values =
 {:ok, filled_text} = ExHcl.encode(filled)
 
 Kino.Markdown.new("""
-```hcl
+```
+
 #{filled_text}
+
 ```
 """)
 ```
@@ -280,8 +282,10 @@ comments, block ordering, and structure.
 {:ok, output_text} = ExHcl.encode(migrated)
 
 Kino.Markdown.new("""
-```hcl
+```
+
 #{output_text}
+
 ```
 """)
 ```
@@ -319,18 +323,24 @@ json_input = """
 
 Kino.Markdown.new("""
 **From JSON:**
-```json
+```
+
 #{String.trim(json_input)}
+
 ```
 
 **Decoded to Elixir:**
-```elixir
+```
+
 #{inspect(json_decoded, pretty: true)}
+
 ```
 
 **Encoded as native HCL:**
-```hcl
+```
+
 #{as_hcl}
+
 ```
 
 Same data. Different syntax. One API.
