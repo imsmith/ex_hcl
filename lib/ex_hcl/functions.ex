@@ -78,7 +78,18 @@ defmodule ExHcl.Functions do
   Call a registered function by name with the given arguments.
 
   Returns `{:ok, result}` on success, or `{:error, reason}` if the function
-  is unknown, arity mismatches, or the function raises.
+  is unknown or arity mismatches.
+
+  ## Examples
+
+      iex> ExHcl.Functions.start_link([])
+      iex> ExHcl.Functions.call("upper", ["hello"])
+      {:ok, "HELLO"}
+      iex> ExHcl.Functions.call("length", [[1, 2, 3]])
+      {:ok, 3}
+      iex> ExHcl.Functions.call("nonexistent", [])
+      {:error, {:unknown_function, "nonexistent"}}
+
   """
   @spec call(String.t(), [term()]) :: {:ok, term()} | {:error, term()}
   def call(name, args) when is_binary(name) and is_list(args) do
@@ -99,6 +110,16 @@ defmodule ExHcl.Functions do
   Look up a registered function by name.
 
   Returns `{:ok, {func, arity}}` or `:error`.
+
+  ## Examples
+
+      iex> ExHcl.Functions.start_link([])
+      iex> {:ok, {_func, arity}} = ExHcl.Functions.lookup("upper")
+      iex> arity
+      1
+      iex> ExHcl.Functions.lookup("nonexistent")
+      :error
+
   """
   @spec lookup(String.t()) :: {:ok, {function(), pos_integer()}} | :error
   def lookup(name) when is_binary(name) do
@@ -109,7 +130,8 @@ defmodule ExHcl.Functions do
   end
 
   @doc """
-  List all registered function names.
+  List all registered function names, sorted alphabetically.
+
   """
   @spec list() :: [String.t()]
   def list do

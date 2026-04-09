@@ -6,6 +6,8 @@ defmodule ExHclTest do
   doctest ExHcl.Document
   doctest ExHcl.Decoder
   doctest ExHcl.Encoder
+  doctest ExHcl.Functions
+  doctest ExHcl.Limits
   doctest ExHcl.Parser.Grammar
 
   alias ExHcl.{Attr, Block, Document, Literal, Unevaluated}
