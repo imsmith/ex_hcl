@@ -85,3 +85,18 @@ defmodule ExHcl.Document do
   defp match_key?(%ExHcl.Attr{name: name}, key), do: name == key
   defp match_key?(_, _), do: false
 end
+
+defimpl Enumerable, for: ExHcl.Document do
+  def count(%ExHcl.Document{body: body}), do: {:ok, length(body)}
+
+  def member?(%ExHcl.Document{body: body}, element), do: {:ok, Enum.member?(body, element)}
+
+  def slice(%ExHcl.Document{body: body}) do
+    size = length(body)
+    {:ok, size, fn start, len, _step -> Enum.slice(body, start, len) end}
+  end
+
+  def reduce(%ExHcl.Document{body: body}, acc, fun) do
+    Enumerable.List.reduce(body, acc, fun)
+  end
+end
