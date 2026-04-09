@@ -14,6 +14,75 @@ The library treats HCL as a peer to JSON: anything you can do to JSON, you can d
 
 ## Architecture
 
+```
+                          HCL Text                    JSON Text
+                            |                            |
+                            v                            v
+                   +------------------+          +--------------+
+                   |  Parser.Lexer    |          |  ExHcl.Json  |
+                   |  (NimbleParsec)  |          |   (Jason)    |
+                   +--------+---------+          +------+-------+
+                            | tokens                    |
+                            v                           |
+                   +------------------+                 |
+                   | Parser.Grammar   |                 |
+                   | (Pratt parser)   |                 |
+                   +--------+---------+                 |
+                            |                           |
+                            v                           |
+                   +------------------+                 |
+                   | CommentAttacher  |                 |
+                   +--------+---------+                 |
+                            |                           |
+                            v                           v
+                    +------------------------------------------+
+                    |           %Document{}                     |
+                    |  +--------+ +-------+ +----------+       |
+                    |  | Block  | | Attr  | | Comment  |       |
+                    |  |        | |       | |          |       |
+                    |  | labels | | expr -+-| Literal  |       |
+                    |  | body[] | |       | | BinaryOp |       |
+                    |  +--------+ +-------+ | FuncCall |       |
+                    |                       | ForExpr  |       |
+                    |                       | ...10    |       |
+                    |                       +----------+       |
+                    +----------+-------------------------------+
+                               |
+              +----------------+----------------+--------------+
+              |                |                |              |
+              v                v                v              v
+     +--------------+ +--------------+ +-------------+ +------------+
+     |   Decoder    | |   Encoder    | |  Template   | |  Access /  |
+     |              | |              | |             | | Enumerable |
+     | doc -> maps  | | doc -> HCL   | | to_template | |            |
+     | + eval exprs | | round-trip   | | fill_templ  | | get_in     |
+     |              | | fidelity     | | type check  | | put_in     |
+     +------+-------+ +------+-------+ +-------------+ | Enum.*    |
+            |                |                          +------------+
+            v                v
+      Plain Elixir       HCL Text
+        Maps               (identical
+                            comments,
+                            whitespace)
+
+    +---------------------------------------------+
+    |            ExHcl (facade)                    |
+    |  parse/2  decode/2  encode/1  walk/2         |
+    |  to_template/1  fill_template/2              |
+    +---------------------------------------------+
+
+    +---------------------------------------------+
+    |         tree-sitter-hcl/                     |
+    |    grammar.js (spec artifact only)           |
+    |    not a runtime dependency                  |
+    +---------------------------------------------+
+
+    Runtime deps: NimbleParsec, Jason
+    Install:      Mix.install([{:ex_hcl, path: "."}])
+```
+
+Two inputs (HCL native, HCL JSON) converge on one document tree. Four outputs (decoded maps, encoded HCL text, templates, path-based access) diverge from it. The document tree is the center of gravity.
+
 ### Tree-Sitter Grammar (Specification Artifact)
 
 A tree-sitter grammar for HCL2, maintained as part of this project. This is the canonical, testable definition of HCL2 syntax. It is not a runtime dependency. It serves as:
