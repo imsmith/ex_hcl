@@ -61,7 +61,7 @@ defmodule ExHcl do
   Parse and decode HCL2 source text into plain Elixir maps.
 
   Blocks nest by type and labels.  Expressions are evaluated when
-  `vars` and/or `functions` are provided.
+  `vars` are provided.  Functions are resolved through `ExHcl.Functions`.
 
   ## Examples
 

@@ -25,7 +25,7 @@ defmodule ExHcl.Decoder do
     VarAccess
   }
 
-  @type opt :: {:vars, map()} | {:functions, map()}
+  @type opt :: {:vars, map()}
 
   @doc """
   Decode a document tree into a plain Elixir map.
@@ -33,7 +33,10 @@ defmodule ExHcl.Decoder do
   ## Options
 
     * `:vars` — a map of variable bindings for expression evaluation
-    * `:functions` — a map of function name strings to callable functions
+
+  Functions are resolved through `ExHcl.Functions`, which provides a curated
+  registry of safe, pure data transformations.  See `ExHcl.Functions` for
+  details on registering custom functions.
 
   ## Examples
 
@@ -47,8 +50,7 @@ defmodule ExHcl.Decoder do
   @spec decode(Document.t(), [opt()]) :: {:ok, map()}
   def decode(%Document{body: body}, opts \\ []) do
     ctx = %{
-      vars: Keyword.get(opts, :vars, %{}),
-      functions: Keyword.get(opts, :functions, %{})
+      vars: Keyword.get(opts, :vars, %{})
     }
 
     {:ok, decode_body(body, ctx)}
@@ -143,18 +145,15 @@ defmodule ExHcl.Decoder do
   end
 
   defp eval_expr(%FuncCall{name: name, args: args}, ctx) do
-    case Map.get(ctx.functions, name) do
-      nil ->
-        %Unevaluated{source: "#{name}()", node: %FuncCall{name: name, args: args}}
+    evaluated_args = Enum.map(args, &eval_expr(&1, ctx))
 
-      func ->
-        evaluated_args = Enum.map(args, &eval_expr(&1, ctx))
-
-        if Enum.any?(evaluated_args, &is_struct(&1, Unevaluated)) do
-          %Unevaluated{source: "#{name}()", node: %FuncCall{name: name, args: args}}
-        else
-          apply(func, evaluated_args)
-        end
+    if Enum.any?(evaluated_args, &is_struct(&1, Unevaluated)) do
+      %Unevaluated{source: "#{name}()", node: %FuncCall{name: name, args: args}}
+    else
+      case ExHcl.Functions.call(name, evaluated_args) do
+        {:ok, result} -> result
+        {:error, _} -> %Unevaluated{source: "#{name}()", node: %FuncCall{name: name, args: args}}
+      end
     end
   end
 
@@ -269,7 +268,10 @@ defmodule ExHcl.Decoder do
   defp apply_binary_op(:+, l, r), do: l + r
   defp apply_binary_op(:-, l, r), do: l - r
   defp apply_binary_op(:*, l, r), do: l * r
+  defp apply_binary_op(:/, _l, 0), do: {:error, :division_by_zero}
+  defp apply_binary_op(:/, _l, +0.0), do: {:error, :division_by_zero}
   defp apply_binary_op(:/, l, r), do: l / r
+  defp apply_binary_op(:%, _l, 0), do: {:error, :division_by_zero}
   defp apply_binary_op(:%, l, r), do: rem(l, r)
   defp apply_binary_op(:==, l, r), do: l == r
   defp apply_binary_op(:!=, l, r), do: l != r

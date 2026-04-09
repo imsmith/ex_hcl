@@ -154,7 +154,12 @@ defmodule ExHcl.DecoderTest do
   # --- 7. Evaluating with functions ---
 
   describe "evaluating with functions" do
-    test "calls provided function on resolved args" do
+    setup do
+      start_supervised!(ExHcl.Functions)
+      :ok
+    end
+
+    test "calls registered function on resolved args" do
       doc = %Document{
         body: [
           %Attr{
@@ -164,8 +169,7 @@ defmodule ExHcl.DecoderTest do
         ]
       }
 
-      assert {:ok, %{"upper_name" => "HELLO"}} =
-               Decoder.decode(doc, functions: %{"upper" => &String.upcase/1})
+      assert {:ok, %{"upper_name" => "HELLO"}} = Decoder.decode(doc)
     end
 
     test "function with unresolved arg produces Unevaluated" do
@@ -178,8 +182,7 @@ defmodule ExHcl.DecoderTest do
         ]
       }
 
-      assert {:ok, %{"result" => %Unevaluated{}}} =
-               Decoder.decode(doc, functions: %{"upper" => &String.upcase/1})
+      assert {:ok, %{"result" => %Unevaluated{}}} = Decoder.decode(doc)
     end
 
     test "unknown function produces Unevaluated" do
