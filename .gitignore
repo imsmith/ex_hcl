@@ -1,6 +1,9 @@
 /_build/
 /deps/
 /doc/
+/docs/superpowers/
 *.beam
 *.ez
 .elixir_ls/
+.claude/
+
