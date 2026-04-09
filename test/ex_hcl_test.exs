@@ -192,4 +192,155 @@ defmodule ExHclTest do
       assert %ExHcl.Document{} = filled
     end
   end
+
+  # --- end-to-end integration tests ---
+
+  describe "end-to-end" do
+    test "parse → decode → modify → encode round trip" do
+      content = File.read!(@fixture_path)
+
+      # Parse
+      {:ok, doc} = ExHcl.parse(content)
+      assert %Document{body: body} = doc
+      assert length(body) >= 4
+
+      # Decode and verify specific values
+      {:ok, decoded} = ExHcl.decode(content)
+      assert get_in(decoded, ["resource", "aws_instance", "web", "ami"]) == "ami-abc123"
+      assert get_in(decoded, ["provider", "aws", "region"]) == "us-east-1"
+      assert get_in(decoded, ["resource", "aws_instance", "web", "instance_type"]) == "t2.micro"
+
+      # Walk the document tree to modify the ami value
+      modified =
+        ExHcl.walk(doc, fn
+          %Attr{name: "ami"} = attr ->
+            %{attr | expr: %Literal{value: "ami-xyz789", raw: "\"ami-xyz789\""}}
+
+          node ->
+            node
+        end)
+
+      # Encode the modified tree
+      {:ok, encoded} = ExHcl.encode(modified)
+      assert is_binary(encoded)
+      assert encoded =~ "ami-xyz789"
+      refute encoded =~ "ami-abc123"
+
+      # Re-parse and decode the encoded output
+      {:ok, re_decoded} = ExHcl.decode(encoded)
+
+      # Verify the ami was changed
+      assert get_in(re_decoded, ["resource", "aws_instance", "web", "ami"]) == "ami-xyz789"
+
+      # Verify other values preserved
+      assert get_in(re_decoded, ["provider", "aws", "region"]) == "us-east-1"
+      assert get_in(re_decoded, ["resource", "aws_instance", "web", "instance_type"]) == "t2.micro"
+      assert get_in(re_decoded, ["terraform", "required_version"]) == ">= 1.0"
+    end
+
+    test "template round trip" do
+      input = ~s(provider "aws" {\n  region = "us-east-1"\n}\n)
+      {:ok, doc} = ExHcl.parse(input)
+
+      # Convert to template
+      {tmpl, vars} = ExHcl.to_template(doc)
+      assert %Document{} = tmpl
+
+      # Verify variables map has expected entries
+      assert Map.has_key?(vars, "provider_aws_region")
+      assert %{type: :string, example: "us-east-1"} = vars["provider_aws_region"]
+
+      # Fill template with the original values
+      {:ok, filled} = ExHcl.fill_template(tmpl, %{"provider_aws_region" => "us-east-1"})
+      assert %Document{} = filled
+
+      # Encode and re-decode
+      {:ok, encoded} = ExHcl.encode(filled)
+      {:ok, re_decoded} = ExHcl.decode(encoded)
+
+      # Verify values are preserved
+      assert get_in(re_decoded, ["provider", "aws", "region"]) == "us-east-1"
+    end
+
+    test "JSON syntax round trip" do
+      json_content = File.read!("test/fixtures/simple.hcl.json")
+
+      # Parse with explicit JSON format (auto-detect requires {"  on same line)
+      {:ok, doc} = ExHcl.parse(json_content, format: :json)
+      assert %Document{} = doc
+
+      # Decode and verify values
+      {:ok, decoded} = ExHcl.decode(json_content, format: :json)
+      assert get_in(decoded, ["resource", "aws_instance", "web", "ami"]) == "ami-abc123"
+      assert get_in(decoded, ["resource", "aws_instance", "web", "instance_type"]) == "t2.micro"
+      assert get_in(decoded, ["resource", "aws_instance", "web", "count"]) == 3
+
+      # Encode to HCL text (not JSON — our encoder always produces native HCL)
+      {:ok, hcl_output} = ExHcl.encode(doc)
+      assert is_binary(hcl_output)
+      assert hcl_output =~ "ami"
+      assert hcl_output =~ "t2.micro"
+
+      # Re-parse the native HCL output
+      {:ok, re_doc} = ExHcl.parse(hcl_output)
+      assert %Document{} = re_doc
+
+      # Verify structural equivalence via decode
+      {:ok, re_decoded} = ExHcl.decode(hcl_output)
+      assert get_in(re_decoded, ["resource", "aws_instance", "web", "ami"]) == "ami-abc123"
+      assert get_in(re_decoded, ["resource", "aws_instance", "web", "instance_type"]) == "t2.micro"
+      assert get_in(re_decoded, ["resource", "aws_instance", "web", "count"]) == 3
+    end
+
+    test "Access and Enumerable together" do
+      content = File.read!(@fixture_path)
+      {:ok, doc} = ExHcl.parse(content)
+
+      # Use Enum.filter to find all blocks of type "resource"
+      resource_blocks = Enum.filter(doc, fn
+        %Block{type: "resource"} -> true
+        _ -> false
+      end)
+
+      assert length(resource_blocks) >= 1
+      assert %Block{type: "resource", labels: ["aws_instance", "web"]} = hd(resource_blocks)
+
+      # Use get_in to access nested values
+      assert %Literal{value: "ami-abc123"} =
+               get_in(doc, ["resource", "aws_instance", "web", "ami"])
+
+      # Use put_in to modify a value
+      updated =
+        put_in(
+          doc,
+          ["resource", "aws_instance", "web", "ami"],
+          %Literal{value: "ami-new456", raw: "\"ami-new456\""}
+        )
+
+      # Verify the modification worked
+      assert %Literal{value: "ami-new456"} =
+               get_in(updated, ["resource", "aws_instance", "web", "ami"])
+
+      # Verify other values untouched
+      assert %Literal{value: "t2.micro"} =
+               get_in(updated, ["resource", "aws_instance", "web", "instance_type"])
+    end
+
+    test "comments survive round trip" do
+      content = File.read!("test/fixtures/comments.hcl")
+
+      # Parse
+      {:ok, doc} = ExHcl.parse(content)
+      assert %Document{} = doc
+
+      # Encode it back
+      {:ok, encoded} = ExHcl.encode(doc)
+      assert is_binary(encoded)
+
+      # Verify comments appear in the output text
+      assert encoded =~ "This is the web server"
+      assert encoded =~ "AMI for us-east-1"
+      assert encoded =~ "pinned version"
+    end
+  end
 end
