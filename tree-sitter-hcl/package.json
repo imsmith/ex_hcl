@@ -1,0 +1,9 @@
+{
+  "name": "tree-sitter-hcl2",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for HCL2 — specification artifact for ExHcl",
+  "main": "grammar.js",
+  "dependencies": {
+    "tree-sitter-cli": "^0.22.0"
+  }
+}
