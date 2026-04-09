@@ -271,32 +271,39 @@ defmodule ExHcl.Parser.Lexer do
   end
 
   defp scan_heredoc_body(input, marker, indent_mode) do
-    scan_heredoc_lines(input, marker, indent_mode, [])
+    scan_heredoc_lines(input, marker, indent_mode, [], 0)
   end
 
-  defp scan_heredoc_lines(input, marker, indent_mode, acc) do
-    # Try to match the closing marker at the start of this line
-    case match_closing_marker(input, marker, indent_mode) do
-      {:ok, remaining} ->
-        content = acc |> Enum.reverse() |> IO.iodata_to_binary()
-        content =
-          if indent_mode == :strip do
-            strip_heredoc_indent(content, marker, input)
-          else
-            content
+  defp scan_heredoc_lines(input, marker, indent_mode, acc, byte_count) do
+    max_bytes = ExHcl.Limits.max_heredoc_bytes()
+
+    if byte_count > max_bytes do
+      :error
+    else
+      # Try to match the closing marker at the start of this line
+      case match_closing_marker(input, marker, indent_mode) do
+        {:ok, remaining} ->
+          content = acc |> Enum.reverse() |> IO.iodata_to_binary()
+          content =
+            if indent_mode == :strip do
+              strip_heredoc_indent(content, marker, input)
+            else
+              content
+            end
+
+          {:ok, content, remaining}
+
+        :no_match ->
+          # Consume this line (up to and including the next \n)
+          case consume_line(input) do
+            {:ok, line_text, rest} ->
+              scan_heredoc_lines(rest, marker, indent_mode, [line_text | acc],
+                byte_count + byte_size(line_text))
+
+            :eof ->
+              :error
           end
-
-        {:ok, content, remaining}
-
-      :no_match ->
-        # Consume this line (up to and including the next \n)
-        case consume_line(input) do
-          {:ok, line_text, rest} ->
-            scan_heredoc_lines(rest, marker, indent_mode, [line_text | acc])
-
-          :eof ->
-            :error
-        end
+      end
     end
   end
 

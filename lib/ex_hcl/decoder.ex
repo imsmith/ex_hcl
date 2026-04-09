@@ -182,32 +182,40 @@ defmodule ExHcl.Decoder do
       %Unevaluated{source: "for", node: node}
     else
       items = if is_map(collection), do: Map.to_list(collection), else: collection
+      max_iter = ExHcl.Limits.max_for_iterations()
 
-      items =
-        items
-        |> Enum.with_index()
-        |> Enum.reduce([], fn {item, idx}, acc ->
-          {key_bind, val_bind} = for_bindings(node, item, idx)
-          inner_ctx = bind_for_vars(ctx, node, key_bind, val_bind)
-
-          if node.condition do
-            cond_val = eval_expr(node.condition, inner_ctx)
-
-            if cond_val do
-              [eval_for_item(node, inner_ctx) | acc]
-            else
-              acc
-            end
-          else
-            [eval_for_item(node, inner_ctx) | acc]
-          end
-        end)
-        |> Enum.reverse()
-
-      if node.is_object do
-        Map.new(items)
+      if length(items) > max_iter do
+        %Unevaluated{
+          source: "for (collection exceeds #{max_iter} items)",
+          node: node
+        }
       else
-        items
+        results =
+          items
+          |> Enum.with_index()
+          |> Enum.reduce([], fn {item, idx}, acc ->
+            {key_bind, val_bind} = for_bindings(node, item, idx)
+            inner_ctx = bind_for_vars(ctx, node, key_bind, val_bind)
+
+            if node.condition do
+              cond_val = eval_expr(node.condition, inner_ctx)
+
+              if cond_val do
+                [eval_for_item(node, inner_ctx) | acc]
+              else
+                acc
+              end
+            else
+              [eval_for_item(node, inner_ctx) | acc]
+            end
+          end)
+          |> Enum.reverse()
+
+        if node.is_object do
+          Map.new(results)
+        else
+          results
+        end
       end
     end
   end

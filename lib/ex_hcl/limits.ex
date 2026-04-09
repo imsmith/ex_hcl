@@ -1,0 +1,39 @@
+defmodule ExHcl.Limits do
+  @moduledoc """
+  Configurable resource limits for parsing and evaluation.
+
+  These defaults prevent denial-of-service from crafted input.
+  Override via application config:
+
+      config :ex_hcl,
+        max_nesting_depth: 100,
+        max_heredoc_bytes: 10_485_760,
+        max_for_iterations: 100_000,
+        max_template_depth: 100
+  """
+
+  @default_max_nesting_depth 100
+  @default_max_heredoc_bytes 10_485_760
+  @default_max_for_iterations 100_000
+  @default_max_template_depth 100
+
+  @doc "Maximum nesting depth for blocks and expressions."
+  def max_nesting_depth do
+    Application.get_env(:ex_hcl, :max_nesting_depth, @default_max_nesting_depth)
+  end
+
+  @doc "Maximum heredoc content size in bytes."
+  def max_heredoc_bytes do
+    Application.get_env(:ex_hcl, :max_heredoc_bytes, @default_max_heredoc_bytes)
+  end
+
+  @doc "Maximum iterations for `for` expression evaluation."
+  def max_for_iterations do
+    Application.get_env(:ex_hcl, :max_for_iterations, @default_max_for_iterations)
+  end
+
+  @doc "Maximum brace nesting depth in template interpolations."
+  def max_template_depth do
+    Application.get_env(:ex_hcl, :max_template_depth, @default_max_template_depth)
+  end
+end

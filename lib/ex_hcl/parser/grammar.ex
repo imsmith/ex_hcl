@@ -62,7 +62,7 @@ defmodule ExHcl.Parser.Grammar do
           tokens
           |> Enum.reject(fn {type, _, _} -> type in [:newline, :comment, :block_comment] end)
 
-        case parse_body(parse_tokens, []) do
+        case parse_body(parse_tokens, [], 0) do
           {:ok, body, []} ->
             body = Enum.reverse(body)
 
@@ -112,32 +112,40 @@ defmodule ExHcl.Parser.Grammar do
   # Body — sequence of attributes and blocks until end or `}`
   # ---------------------------------------------------------------------------
 
-  defp parse_body([], acc), do: {:ok, acc, []}
+  defp parse_body([], acc, _depth), do: {:ok, acc, []}
 
-  defp parse_body([{:rbrace, _, _} | _] = tokens, acc), do: {:ok, acc, tokens}
+  defp parse_body([{:rbrace, _, _} | _] = tokens, acc, _depth), do: {:ok, acc, tokens}
 
-  defp parse_body([{:identifier, line, name}, {:assign, _, _} | rest], acc) do
+  defp parse_body(tokens, acc, depth) do
+    if depth > ExHcl.Limits.max_nesting_depth() do
+      {:error, {:max_nesting_depth_exceeded, ExHcl.Limits.max_nesting_depth()}}
+    else
+      do_parse_body(tokens, acc, depth)
+    end
+  end
+
+  defp do_parse_body([{:identifier, line, name}, {:assign, _, _} | rest], acc, depth) do
     case parse_expression(rest) do
       {:ok, expr, rest2} ->
         attr = %Attr{name: name, expr: expr, meta: %{line: line}}
-        parse_body(rest2, [attr | acc])
+        parse_body(rest2, [attr | acc], depth)
 
       {:error, _} = err ->
         err
     end
   end
 
-  defp parse_body([{:identifier, line, name} | rest], acc) do
-    case parse_block(name, line, rest) do
+  defp do_parse_body([{:identifier, line, name} | rest], acc, depth) do
+    case parse_block(name, line, rest, depth) do
       {:ok, block, rest2} ->
-        parse_body(rest2, [block | acc])
+        parse_body(rest2, [block | acc], depth)
 
       {:error, _} = err ->
         err
     end
   end
 
-  defp parse_body([unexpected | _], _acc) do
+  defp do_parse_body([unexpected | _], _acc, _depth) do
     {:error, {:unexpected_token, unexpected}}
   end
 
@@ -145,12 +153,12 @@ defmodule ExHcl.Parser.Grammar do
   # Block — identifier string* { body }
   # ---------------------------------------------------------------------------
 
-  defp parse_block(type, line, tokens) do
+  defp parse_block(type, line, tokens, depth) do
     {labels, rest} = collect_labels(tokens, [])
 
     case rest do
       [{:lbrace, _, _} | rest2] ->
-        case parse_body(rest2, []) do
+        case parse_body(rest2, [], depth + 1) do
           {:ok, body, [{:rbrace, _, _} | rest3]} ->
             block = %Block{
               type: type,
@@ -681,7 +689,11 @@ defmodule ExHcl.Parser.Grammar do
   end
 
   defp scan_interpolation("{" <> rest, depth, acc) do
-    scan_interpolation(rest, depth + 1, ["{" | acc])
+    if depth >= ExHcl.Limits.max_template_depth() do
+      :error
+    else
+      scan_interpolation(rest, depth + 1, ["{" | acc])
+    end
   end
 
   defp scan_interpolation(<<c::utf8, rest::binary>>, depth, acc) do
