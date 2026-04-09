@@ -15,3 +15,9 @@ defmodule ExHcl.Unevaluated do
           node: term()
         }
 end
+
+defimpl Inspect, for: ExHcl.Unevaluated do
+  def inspect(%ExHcl.Unevaluated{source: source}, _opts) do
+    "#ExHcl.Unevaluated<#{source || "?"}>"
+  end
+end

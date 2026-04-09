@@ -101,7 +101,11 @@ defmodule ExHcl.LimitsTest do
 
   describe "max for iterations" do
     setup do
-      start_supervised!(ExHcl.Functions)
+      case ExHcl.Functions.start_link([]) do
+        {:ok, _} -> :ok
+        {:error, {:already_started, _}} -> :ok
+      end
+
       :ok
     end
 
