@@ -175,17 +175,21 @@ defmodule ExHclTest do
     end
   end
 
-  # --- stubs still return :not_implemented ---
+  # --- to_template and fill_template are implemented ---
 
-  describe "stub functions" do
-    test "to_template returns not_implemented" do
+  describe "templating functions" do
+    test "to_template returns template doc and variables map" do
       {:ok, doc} = ExHcl.parse(~s(x = 1\n))
-      assert {:error, :not_implemented} = ExHcl.to_template(doc)
+      {tmpl, vars} = ExHcl.to_template(doc)
+      assert %ExHcl.Document{} = tmpl
+      assert %{"x" => %{type: :number, example: 1}} = vars
     end
 
-    test "fill_template returns not_implemented" do
+    test "fill_template populates template variables" do
       {:ok, doc} = ExHcl.parse(~s(x = 1\n))
-      assert {:error, :not_implemented} = ExHcl.fill_template(doc, %{})
+      {tmpl, _vars} = ExHcl.to_template(doc)
+      assert {:ok, filled} = ExHcl.fill_template(tmpl, %{"x" => 42})
+      assert %ExHcl.Document{} = filled
     end
   end
 end

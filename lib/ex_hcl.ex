@@ -78,13 +78,17 @@ defmodule ExHcl do
 
   @doc """
   Convert an `ExHcl.Document` to a template representation.
+
+  Returns `{template_doc, variables}` where `template_doc` has all literal
+  attribute values replaced by `var.<var_name>` interpolations and `variables`
+  is a map of `%{var_name => %{type: type, example: value}}`.
   """
-  @spec to_template(Document.t()) :: {:ok, term()} | {:error, term()}
-  def to_template(_document), do: {:error, :not_implemented}
+  @spec to_template(Document.t()) :: {Document.t(), map()}
+  def to_template(%Document{} = doc), do: ExHcl.Template.to_template(doc)
 
   @doc """
-  Fill template variables in an `ExHcl.Document` with values from `bindings`.
+  Fill template variables in an `ExHcl.Document` with values from `values`.
   """
   @spec fill_template(Document.t(), map()) :: {:ok, Document.t()} | {:error, term()}
-  def fill_template(_document, _bindings), do: {:error, :not_implemented}
+  def fill_template(%Document{} = doc, values), do: ExHcl.Template.fill_template(doc, values)
 end
