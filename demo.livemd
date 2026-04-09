@@ -263,12 +263,8 @@ fill_values =
 {:ok, filled} = ExHcl.fill_template(template, fill_values)
 {:ok, filled_text} = ExHcl.encode(filled)
 
-Kino.Markdown.new("""
-```
-
-#{filled_text}
-
-```
+Kino.Markdown.new(""" 
+  #{filled_text}
 """)
 ```
 
@@ -282,11 +278,7 @@ comments, block ordering, and structure.
 {:ok, output_text} = ExHcl.encode(migrated)
 
 Kino.Markdown.new("""
-```
-
-#{output_text}
-
-```
+  #{output_text}
 """)
 ```
 
@@ -300,9 +292,9 @@ original_resources = Map.keys(Map.get(migrated_decoded, "resource", %{})) |> Enu
 reparsed_resources = Map.keys(Map.get(reparsed_decoded, "resource", %{})) |> Enum.sort()
 
 Kino.Markdown.new("""
-**Original resource types:** #{inspect(original_resources)}
-**Round-tripped resource types:** #{inspect(reparsed_resources)}
-**Match:** #{original_resources == reparsed_resources}
++ **Original resource types:** #{inspect(original_resources)}
++ **Round-tripped resource types:** #{inspect(reparsed_resources)}
++ **Match:** #{original_resources == reparsed_resources}
 """)
 ```
 
@@ -322,29 +314,12 @@ json_input = """
 {:ok, as_hcl} = ExHcl.encode(json_doc)
 
 Kino.Markdown.new("""
-**From JSON:**
-```
+  + **From JSON:** #{String.trim(json_input)}
+  + **Decoded to Elixir:** #{inspect(json_decoded, pretty: true)}
+  + **Encoded as native HCL:** #{as_hcl}
 
-#{String.trim(json_input)}
-
-```
-
-**Decoded to Elixir:**
-```
-
-#{inspect(json_decoded, pretty: true)}
-
-```
-
-**Encoded as native HCL:**
-```
-
-#{as_hcl}
-
-```
-
-Same data. Different syntax. One API.
-""")
+  Same data. Different syntax. One API.
+  """)
 ```
 
 ## 8. Surgical Queries: Find What Matters
@@ -404,6 +379,219 @@ else
   Kino.DataTable.new(outputs, name: "Output References")
 end
 ```
+
+## 9. See Your Infrastructure: C4 Deployment Diagram
+
+The whole point of information software is making data visible.
+Parse HCL, extract the topology, render it as a C4 deployment diagram
+-- automatically.
+
+```elixir
+defmodule ExHcl.Diagram do
+  @moduledoc false
+
+  alias ExHcl.{Block, Attr, Literal}
+
+  @doc """
+  Generate a Mermaid C4 deployment diagram from a parsed HCL document.
+  """
+  def c4_deployment(%ExHcl.Document{} = doc) do
+    {:ok, decoded} = ExHcl.Decoder.decode(doc)
+
+    providers = extract_providers(doc)
+    resources = extract_resources(doc, decoded)
+    outputs = extract_outputs(doc, decoded)
+
+    # Group resources by provider
+    grouped = Enum.group_by(resources, & &1.provider)
+
+    lines = [
+      "C4Deployment",
+      "  title Infrastructure Deployment (from HCL)",
+      ""
+    ]
+
+    # Deployment nodes per provider
+    provider_blocks =
+      Enum.flat_map(grouped, fn {provider, res_list} ->
+        provider_info = Map.get(providers, provider, %{})
+        region = Map.get(provider_info, "region", "default")
+        provider_label = "#{provider} (#{region})"
+
+        node_lines = [
+          "  Deployment_Node(#{provider}, \"#{provider_label}\", \"Cloud Provider\") {",
+        ]
+
+        # Sub-group by resource type
+        by_type = Enum.group_by(res_list, & &1.type)
+
+        type_lines =
+          Enum.flat_map(by_type, fn {type, instances} ->
+            type_short = type |> String.replace("aws_", "") |> String.replace("_", " ")
+
+            inner = [
+              "    Deployment_Node(#{sanitize(type)}, \"#{type_short}\", \"#{type}\") {"
+            ]
+
+            instance_lines =
+              Enum.map(instances, fn res ->
+                desc = build_description(res)
+                "      Container(#{sanitize(res.id)}, \"#{res.name}\", \"#{desc}\")"
+              end)
+
+            inner ++ instance_lines ++ ["    }"]
+          end)
+
+        node_lines ++ type_lines ++ ["  }", ""]
+      end)
+
+    # Relationships from outputs referencing resources
+    rel_lines =
+      Enum.flat_map(outputs, fn output ->
+        case find_referenced_resource(output.ref, resources) do
+          nil -> []
+          res ->
+            ["  Rel(#{sanitize("out_" <> output.name)}, #{sanitize(res.id)}, \"exposes\")"]
+        end
+      end)
+
+    # Output nodes
+    output_block =
+      if outputs != [] do
+        output_nodes =
+          Enum.map(outputs, fn out ->
+            "    Container(#{sanitize("out_" <> out.name)}, \"#{out.name}\", \"output\")"
+          end)
+
+        ["  Deployment_Node(outputs, \"Outputs\", \"Terraform\") {"] ++
+          output_nodes ++
+          ["  }", ""]
+      else
+        []
+      end
+
+    mermaid = Enum.join(lines ++ provider_blocks ++ output_block ++ rel_lines, "\n")
+    mermaid
+  end
+
+  defp extract_providers(doc) do
+    Enum.reduce(doc, %{}, fn
+      %Block{type: "provider", labels: [name], body: body}, acc ->
+        attrs = body_to_map(body)
+        Map.put(acc, name, attrs)
+      _, acc -> acc
+    end)
+  end
+
+  defp extract_resources(doc, decoded) do
+    resources = Map.get(decoded, "resource", %{})
+
+    Enum.flat_map(doc, fn
+      %Block{type: "resource", labels: [type, name], body: body} ->
+        attrs = get_in(resources, [type, name]) || %{}
+        provider = type |> String.split("_") |> hd()
+
+        [%{
+          id: "#{type}_#{name}",
+          type: type,
+          name: name,
+          provider: provider,
+          attrs: attrs,
+          raw_body: body
+        }]
+
+      _ -> []
+    end)
+  end
+
+  defp extract_outputs(doc, decoded) do
+    Enum.flat_map(doc, fn
+      %Block{type: "output", labels: [name], body: body} ->
+        # Get the raw value expression for reference detection
+        ref = Enum.find_value(body, "", fn
+          %Attr{name: "value", expr: expr} -> expr_to_ref(expr)
+          _ -> nil
+        end)
+
+        desc = get_in(decoded, ["output", name, "description"]) || ""
+
+        [%{name: name, ref: ref, description: desc}]
+
+      _ -> []
+    end)
+  end
+
+  defp expr_to_ref(%ExHcl.Expr.GetAttr{expr: expr, key: key}) do
+    "#{expr_to_ref(expr)}.#{key}"
+  end
+
+  defp expr_to_ref(%ExHcl.Expr.VarAccess{name: name}) do
+    name
+  end
+
+  defp expr_to_ref(%Literal{value: v}) when is_binary(v), do: v
+  defp expr_to_ref(_), do: ""
+
+  defp find_referenced_resource(ref, resources) do
+    Enum.find(resources, fn res ->
+      String.contains?(ref, "#{res.type}.#{res.name}")
+    end)
+  end
+
+  defp build_description(res) do
+    parts = []
+    parts = case Map.get(res.attrs, "instance_type") do
+      nil -> parts
+      it -> parts ++ [it]
+    end
+    parts = case Map.get(res.attrs, "count") do
+      nil -> parts
+      c -> parts ++ ["x#{c}"]
+    end
+    parts = case Map.get(res.attrs, "ami") do
+      nil -> parts
+      ami -> parts ++ [ami]
+    end
+    parts = case Map.get(res.attrs, "description") do
+      nil -> parts
+      d -> parts ++ [d]
+    end
+    parts = case Map.get(res.attrs, "name") do
+      nil -> parts
+      n -> parts ++ [n]
+    end
+
+    case parts do
+      [] -> res.type
+      _ -> Enum.join(parts, ", ")
+    end
+  end
+
+  defp body_to_map(body) do
+    Enum.reduce(body, %{}, fn
+      %Attr{name: name, expr: %Literal{value: value}}, acc ->
+        Map.put(acc, name, value)
+      _, acc -> acc
+    end)
+  end
+
+  defp sanitize(str) do
+    str
+    |> String.replace(~r/[^a-zA-Z0-9_]/, "_")
+    |> String.trim_leading("_")
+  end
+end
+```
+
+```elixir
+mermaid = ExHcl.Diagram.c4_deployment(doc)
+Kino.Mermaid.new(mermaid)
+```
+
+Your infrastructure, rendered from the same HCL you pasted at the top.
+Change the config, re-run the cells, the diagram updates.
+
+No separate diagramming tool. No manual drawing. The configuration IS the diagram.
 
 ---
 
