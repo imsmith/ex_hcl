@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:ex_hcl, path: "/home/imsmith/github/ex_hcl"},
+  {:ex_hcl, path: "."},
   {:kino, "~> 0.14"}
 ])
 ```

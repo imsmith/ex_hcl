@@ -276,10 +276,10 @@ defmodule ExHcl.Decoder do
   defp apply_binary_op(:+, l, r), do: l + r
   defp apply_binary_op(:-, l, r), do: l - r
   defp apply_binary_op(:*, l, r), do: l * r
-  defp apply_binary_op(:/, _l, 0), do: {:error, :division_by_zero}
-  defp apply_binary_op(:/, _l, +0.0), do: {:error, :division_by_zero}
+  defp apply_binary_op(:/, _l, 0), do: %Unevaluated{source: "division_by_zero", node: nil}
+  defp apply_binary_op(:/, _l, +0.0), do: %Unevaluated{source: "division_by_zero", node: nil}
   defp apply_binary_op(:/, l, r), do: l / r
-  defp apply_binary_op(:%, _l, 0), do: {:error, :division_by_zero}
+  defp apply_binary_op(:%, _l, 0), do: %Unevaluated{source: "modulo_by_zero", node: nil}
   defp apply_binary_op(:%, l, r), do: rem(l, r)
   defp apply_binary_op(:==, l, r), do: l == r
   defp apply_binary_op(:!=, l, r), do: l != r

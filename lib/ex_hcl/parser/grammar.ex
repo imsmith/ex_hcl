@@ -188,8 +188,12 @@ defmodule ExHcl.Parser.Grammar do
   # Expression entry point
   # ---------------------------------------------------------------------------
 
-  defp parse_expression(tokens) do
-    parse_expr(tokens, 0)
+  defp parse_expression(tokens, expr_depth \\ 0) do
+    if expr_depth > ExHcl.Limits.max_expr_depth() do
+      {:error, {:max_expr_depth_exceeded, ExHcl.Limits.max_expr_depth()}}
+    else
+      parse_expr(tokens, 0, expr_depth)
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -212,42 +216,41 @@ defmodule ExHcl.Parser.Grammar do
   defp binary_op_prec(:percent), do: {6, :modulo}
   defp binary_op_prec(_), do: nil
 
-  defp parse_expr(tokens, min_prec) do
-    case parse_unary(tokens) do
+  defp parse_expr(tokens, min_prec, expr_depth) do
+    case parse_unary(tokens, expr_depth) do
       {:ok, left, rest} ->
-        parse_expr_loop(left, rest, min_prec)
+        parse_expr_loop(left, rest, min_prec, expr_depth)
 
       {:error, _} = err ->
         err
     end
   end
 
-  defp parse_expr_loop(left, [{token_type, _, _} | _] = tokens, min_prec) do
+  defp parse_expr_loop(left, [{token_type, _, _} | _] = tokens, min_prec, expr_depth) do
     case binary_op_prec(token_type) do
       {prec, op} when prec >= min_prec ->
         [{_, _, _} | rest] = tokens
 
-        case parse_expr(rest, prec + 1) do
+        case parse_expr(rest, prec + 1, expr_depth) do
           {:ok, right, rest2} ->
             node = %BinaryOp{op: op, left: left, right: right}
-            parse_expr_loop(node, rest2, min_prec)
+            parse_expr_loop(node, rest2, min_prec, expr_depth)
 
           {:error, _} = err ->
             err
         end
 
       _ ->
-        # Check for ternary
-        maybe_parse_ternary(left, tokens, min_prec)
+        maybe_parse_ternary(left, tokens, min_prec, expr_depth)
     end
   end
 
-  defp parse_expr_loop(left, tokens, _min_prec), do: {:ok, left, tokens}
+  defp parse_expr_loop(left, tokens, _min_prec, _expr_depth), do: {:ok, left, tokens}
 
-  defp maybe_parse_ternary(left, [{:question, _, _} | rest], 0) do
-    case parse_expr(rest, 0) do
+  defp maybe_parse_ternary(left, [{:question, _, _} | rest], 0, expr_depth) do
+    case parse_expr(rest, 0, expr_depth) do
       {:ok, true_expr, [{:colon, _, _} | rest2]} ->
-        case parse_expr(rest2, 0) do
+        case parse_expr(rest2, 0, expr_depth) do
           {:ok, false_expr, rest3} ->
             node = %Conditional{condition: left, true_expr: true_expr, false_expr: false_expr}
             {:ok, node, rest3}
@@ -264,14 +267,14 @@ defmodule ExHcl.Parser.Grammar do
     end
   end
 
-  defp maybe_parse_ternary(left, tokens, _min_prec), do: {:ok, left, tokens}
+  defp maybe_parse_ternary(left, tokens, _min_prec, _expr_depth), do: {:ok, left, tokens}
 
   # ---------------------------------------------------------------------------
   # Unary
   # ---------------------------------------------------------------------------
 
-  defp parse_unary([{:minus, _, _} | rest]) do
-    case parse_unary(rest) do
+  defp parse_unary([{:minus, _, _} | rest], expr_depth) do
+    case parse_unary(rest, expr_depth) do
       {:ok, operand, rest2} ->
         {:ok, %UnaryOp{op: :negate, operand: operand}, rest2}
 
@@ -280,8 +283,8 @@ defmodule ExHcl.Parser.Grammar do
     end
   end
 
-  defp parse_unary([{:not_op, _, _} | rest]) do
-    case parse_unary(rest) do
+  defp parse_unary([{:not_op, _, _} | rest], expr_depth) do
+    case parse_unary(rest, expr_depth) do
       {:ok, operand, rest2} ->
         {:ok, %UnaryOp{op: :not, operand: operand}, rest2}
 
@@ -290,10 +293,10 @@ defmodule ExHcl.Parser.Grammar do
     end
   end
 
-  defp parse_unary(tokens) do
-    case parse_primary(tokens) do
+  defp parse_unary(tokens, expr_depth) do
+    case parse_primary(tokens, expr_depth) do
       {:ok, expr, rest} ->
-        parse_postfix(expr, rest)
+        parse_postfix(expr, rest, expr_depth)
 
       {:error, _} = err ->
         err
@@ -304,11 +307,11 @@ defmodule ExHcl.Parser.Grammar do
   # Primary
   # ---------------------------------------------------------------------------
 
-  defp parse_primary([{:string, _, value} | rest]) do
+  defp parse_primary([{:string, _, value} | rest], _expr_depth) do
     {:ok, %Literal{value: value, raw: ~s("#{value}")}, rest}
   end
 
-  defp parse_primary([{:template_string, _, raw_content} | rest]) do
+  defp parse_primary([{:template_string, _, raw_content} | rest], _expr_depth) do
     case parse_template_parts(raw_content) do
       {:ok, parts} ->
         {:ok, %TemplateExpr{parts: parts}, rest}
@@ -318,7 +321,7 @@ defmodule ExHcl.Parser.Grammar do
     end
   end
 
-  defp parse_primary([{:number, _, value} | rest]) do
+  defp parse_primary([{:number, _, value} | rest], _expr_depth) do
     raw =
       cond do
         is_integer(value) -> Integer.to_string(value)
@@ -328,31 +331,31 @@ defmodule ExHcl.Parser.Grammar do
     {:ok, %Literal{value: value, raw: raw}, rest}
   end
 
-  defp parse_primary([{:bool, _, value} | rest]) do
+  defp parse_primary([{:bool, _, value} | rest], _expr_depth) do
     {:ok, %Literal{value: value, raw: to_string(value)}, rest}
   end
 
-  defp parse_primary([{:null, _, _} | rest]) do
+  defp parse_primary([{:null, _, _} | rest], _expr_depth) do
     {:ok, %Literal{value: nil, raw: "null"}, rest}
   end
 
-  defp parse_primary([{:heredoc, _, %{content: content}} | rest]) do
+  defp parse_primary([{:heredoc, _, %{content: content}} | rest], _expr_depth) do
     {:ok, %Literal{value: content, raw: content}, rest}
   end
 
   # Identifier followed by ( → function call
-  defp parse_primary([{:identifier, _, name}, {:lparen, _, _} | rest]) do
-    parse_func_args(rest, name, [])
+  defp parse_primary([{:identifier, _, name}, {:lparen, _, _} | rest], expr_depth) do
+    parse_func_args(rest, name, [], expr_depth)
   end
 
   # Bare identifier → VarAccess
-  defp parse_primary([{:identifier, _, name} | rest]) do
+  defp parse_primary([{:identifier, _, name} | rest], _expr_depth) do
     {:ok, %VarAccess{name: name, keys: []}, rest}
   end
 
-  # Parenthesized expression
-  defp parse_primary([{:lparen, _, _} | rest]) do
-    case parse_expr(rest, 0) do
+  # Parenthesized expression — increments depth
+  defp parse_primary([{:lparen, _, _} | rest], expr_depth) do
+    case parse_expression(rest, expr_depth + 1) do
       {:ok, expr, [{:rparen, _, _} | rest2]} ->
         {:ok, expr, rest2}
 
@@ -365,11 +368,11 @@ defmodule ExHcl.Parser.Grammar do
   end
 
   # [ ... ] — list or for-tuple
-  defp parse_primary([{:lbracket, _, _}, {:identifier, _, "for"} | rest]) do
+  defp parse_primary([{:lbracket, _, _}, {:identifier, _, "for"} | rest], _expr_depth) do
     parse_for_tuple(rest)
   end
 
-  defp parse_primary([{:lbracket, _, _} | rest]) do
+  defp parse_primary([{:lbracket, _, _} | rest], _expr_depth) do
     case parse_list(rest, []) do
       {:ok, items, rest2} ->
         {:ok, %Literal{value: items, raw: "[]"}, rest2}
@@ -380,11 +383,11 @@ defmodule ExHcl.Parser.Grammar do
   end
 
   # { ... } — object or for-object
-  defp parse_primary([{:lbrace, _, _}, {:identifier, _, "for"} | rest]) do
+  defp parse_primary([{:lbrace, _, _}, {:identifier, _, "for"} | rest], _expr_depth) do
     parse_for_object(rest)
   end
 
-  defp parse_primary([{:lbrace, _, _} | rest]) do
+  defp parse_primary([{:lbrace, _, _} | rest], _expr_depth) do
     case parse_object(rest, %{}) do
       {:ok, map, rest2} ->
         {:ok, %Literal{value: map, raw: "{}"}, rest2}
@@ -394,11 +397,11 @@ defmodule ExHcl.Parser.Grammar do
     end
   end
 
-  defp parse_primary([unexpected | _]) do
+  defp parse_primary([unexpected | _], _expr_depth) do
     {:error, {:unexpected_expression, unexpected}}
   end
 
-  defp parse_primary([]) do
+  defp parse_primary([], _expr_depth) do
     {:error, :unexpected_end}
   end
 
@@ -406,22 +409,22 @@ defmodule ExHcl.Parser.Grammar do
   # Postfix — dot access, index, splat
   # ---------------------------------------------------------------------------
 
-  defp parse_postfix(expr, [{:dot, _, _}, {:identifier, _, key} | rest]) do
-    parse_postfix(%GetAttr{expr: expr, key: key}, rest)
+  defp parse_postfix(expr, [{:dot, _, _}, {:identifier, _, key} | rest], expr_depth) do
+    parse_postfix(%GetAttr{expr: expr, key: key}, rest, expr_depth)
   end
 
   # Splat: expr[*]
-  defp parse_postfix(expr, [{:lbracket, _, _}, {:star, _, _}, {:rbracket, _, _} | rest]) do
+  defp parse_postfix(expr, [{:lbracket, _, _}, {:star, _, _}, {:rbracket, _, _} | rest], expr_depth) do
     # After [*], collect optional .key postfix chain to build `each`
     {each, rest2} = collect_splat_each(rest, nil)
-    parse_postfix(%Splat{expr: expr, type: :attr, each: each}, rest2)
+    parse_postfix(%Splat{expr: expr, type: :attr, each: each}, rest2, expr_depth)
   end
 
   # Index: expr[index_expr]
-  defp parse_postfix(expr, [{:lbracket, _, _} | rest]) do
-    case parse_expr(rest, 0) do
+  defp parse_postfix(expr, [{:lbracket, _, _} | rest], expr_depth) do
+    case parse_expression(rest, expr_depth + 1) do
       {:ok, index_expr, [{:rbracket, _, _} | rest2]} ->
-        parse_postfix(%Index{expr: expr, index: index_expr}, rest2)
+        parse_postfix(%Index{expr: expr, index: index_expr}, rest2, expr_depth)
 
       {:ok, _, _} ->
         {:error, :expected_rbracket}
@@ -431,7 +434,7 @@ defmodule ExHcl.Parser.Grammar do
     end
   end
 
-  defp parse_postfix(expr, tokens), do: {:ok, expr, tokens}
+  defp parse_postfix(expr, tokens, _expr_depth), do: {:ok, expr, tokens}
 
   # Collect .key chain after [*] for Splat.each
   defp collect_splat_each([{:dot, _, _}, {:identifier, _, key} | rest], nil) do
@@ -444,18 +447,18 @@ defmodule ExHcl.Parser.Grammar do
   # Function call arguments
   # ---------------------------------------------------------------------------
 
-  defp parse_func_args([{:rparen, _, _} | rest], name, acc) do
+  defp parse_func_args([{:rparen, _, _} | rest], name, acc, _expr_depth) do
     {:ok, %FuncCall{name: name, args: Enum.reverse(acc), expand_final: false}, rest}
   end
 
-  defp parse_func_args([{:ellipsis, _, _}, {:rparen, _, _} | rest], name, acc) do
+  defp parse_func_args([{:ellipsis, _, _}, {:rparen, _, _} | rest], name, acc, _expr_depth) do
     {:ok, %FuncCall{name: name, args: Enum.reverse(acc), expand_final: true}, rest}
   end
 
-  defp parse_func_args(tokens, name, acc) do
-    case parse_expr(tokens, 0) do
+  defp parse_func_args(tokens, name, acc, expr_depth) do
+    case parse_expression(tokens, expr_depth) do
       {:ok, arg, [{:comma, _, _} | rest2]} ->
-        parse_func_args(rest2, name, [arg | acc])
+        parse_func_args(rest2, name, [arg | acc], expr_depth)
 
       {:ok, arg, [{:ellipsis, _, _}, {:rparen, _, _} | rest2]} ->
         {:ok, %FuncCall{name: name, args: Enum.reverse([arg | acc]), expand_final: true}, rest2}
@@ -483,7 +486,7 @@ defmodule ExHcl.Parser.Grammar do
       {:ok, key_var, val_var, collection, rest} ->
         case rest do
           [{:colon, _, _} | rest2] ->
-            case parse_expr(rest2, 0) do
+            case parse_expression(rest2) do
               {:ok, value_expr, rest3} ->
                 {condition, rest4} = parse_optional_for_if(rest3)
 
@@ -522,9 +525,9 @@ defmodule ExHcl.Parser.Grammar do
       {:ok, key_var, val_var, collection, rest} ->
         case rest do
           [{:colon, _, _} | rest2] ->
-            case parse_expr(rest2, 0) do
+            case parse_expression(rest2) do
               {:ok, key_expr, [{:fat_arrow, _, _} | rest3]} ->
-                case parse_expr(rest3, 0) do
+                case parse_expression(rest3) do
                   {:ok, value_expr, rest4} ->
                     {condition, rest5} = parse_optional_for_if(rest4)
 
@@ -567,7 +570,7 @@ defmodule ExHcl.Parser.Grammar do
 
   # Parse: v in collection  OR  k, v in collection
   defp parse_for_vars_and_collection([{:identifier, _, var1}, {:comma, _, _}, {:identifier, _, var2}, {:identifier, _, "in"} | rest]) do
-    case parse_expr(rest, 0) do
+    case parse_expression(rest) do
       {:ok, collection, rest2} ->
         {:ok, var1, var2, collection, rest2}
 
@@ -577,7 +580,7 @@ defmodule ExHcl.Parser.Grammar do
   end
 
   defp parse_for_vars_and_collection([{:identifier, _, var1}, {:identifier, _, "in"} | rest]) do
-    case parse_expr(rest, 0) do
+    case parse_expression(rest) do
       {:ok, collection, rest2} ->
         {:ok, nil, var1, collection, rest2}
 
@@ -591,7 +594,7 @@ defmodule ExHcl.Parser.Grammar do
   end
 
   defp parse_optional_for_if([{:identifier, _, "if"} | rest]) do
-    case parse_expr(rest, 0) do
+    case parse_expression(rest) do
       {:ok, condition, rest2} -> {condition, rest2}
       _ -> {nil, rest}
     end

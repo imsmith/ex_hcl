@@ -9,8 +9,10 @@ defmodule ExHcl.MixProject do
       elixir: "~> 1.16",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
-      licenses: ["AGPL-3.0-only"],
       description: "HCL2 parser, encoder, and manipulation library for Elixir",
+      package: package(),
+      source_url: "https://github.com/imsmith/ex_hcl",
+      homepage_url: "https://github.com/imsmith/ex_hcl",
       docs: docs()
     ]
   end
@@ -18,6 +20,14 @@ defmodule ExHcl.MixProject do
   def application do
     [
       extra_applications: [:logger]
+    ]
+  end
+
+  defp package do
+    [
+      licenses: ["AGPL-3.0-only"],
+      links: %{"GitHub" => "https://github.com/imsmith/ex_hcl"},
+      files: ~w(lib mix.exs mix.lock README.md LICENSE .formatter.exs)
     ]
   end
 

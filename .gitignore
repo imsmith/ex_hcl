@@ -6,4 +6,5 @@
 *.ez
 .elixir_ls/
 .claude/
+.superpowers/
 

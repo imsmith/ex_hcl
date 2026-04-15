@@ -96,7 +96,11 @@ defmodule ExHcl.Functions do
     case lookup(name) do
       {:ok, {func, arity}} ->
         if length(args) == arity do
-          {:ok, apply(func, args)}
+          try do
+            {:ok, apply(func, args)}
+          rescue e in [ArgumentError, ArithmeticError, FunctionClauseError, MatchError, BadMapError, Regex.CompileError, ErlangError] ->
+            {:error, {:function_error, name, Exception.message(e)}}
+          end
         else
           {:error, {:arity_mismatch, name, arity, length(args)}}
         end
@@ -233,7 +237,7 @@ defmodule ExHcl.Functions do
   defp register_encoding_functions(fns) do
     fns
     |> Map.put("jsonencode", {&Jason.encode!/1, 1})
-    |> Map.put("jsondecode", {&Jason.decode!/1, 1})
+    |> Map.put("jsondecode", {&hcl_jsondecode/1, 1})
     |> Map.put("base64encode", {&Base.encode64/1, 1})
     |> Map.put("base64decode", {&Base.decode64!/1, 1})
     |> Map.put("urlencode", {&URI.encode/1, 1})
@@ -265,11 +269,23 @@ defmodule ExHcl.Functions do
     String.slice(str, offset, length)
   end
 
+  @max_format_len 4_096
+
   defp hcl_format(format_str, args) when is_list(args) do
+    if byte_size(format_str) > @max_format_len do
+      raise ArgumentError, "format string exceeds #{@max_format_len} bytes"
+    end
+
     :io_lib.format(String.to_charlist(format_str), args) |> IO.iodata_to_binary()
   end
 
+  @max_indent 1_000
+
   defp hcl_indent(spaces, str) when is_integer(spaces) and is_binary(str) do
+    if spaces < 0 or spaces > @max_indent do
+      raise ArgumentError, "indent spaces must be between 0 and #{@max_indent}"
+    end
+
     pad = String.duplicate(" ", spaces)
 
     str
@@ -279,8 +295,15 @@ defmodule ExHcl.Functions do
     end)
   end
 
+  @regex_timeout_ms 5_000
+
   defp hcl_regex_replace(str, pattern, replacement) do
-    Regex.replace(Regex.compile!(pattern), str, replacement)
+    task = Task.async(fn -> Regex.replace(Regex.compile!(pattern), str, replacement) end)
+
+    case Task.yield(task, @regex_timeout_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      nil -> raise ArgumentError, "regex_replace timed out (possible ReDoS pattern)"
+    end
   end
 
   defp hcl_signum(n) when n > 0, do: 1
@@ -333,6 +356,16 @@ defmodule ExHcl.Functions do
   defp hcl_tobool(false), do: false
   defp hcl_tobool("true"), do: true
   defp hcl_tobool("false"), do: false
+
+  @max_json_decode_bytes ExHcl.Limits.max_input_bytes()
+
+  defp hcl_jsondecode(str) when is_binary(str) do
+    if byte_size(str) > @max_json_decode_bytes do
+      raise ArgumentError, "jsondecode input exceeds #{@max_json_decode_bytes} bytes"
+    end
+
+    Jason.decode!(str)
+  end
 
   defp hcl_type(v) when is_binary(v), do: "string"
   defp hcl_type(v) when is_integer(v), do: "number"

@@ -34,7 +34,7 @@ updated = put_in(doc, ["resource", "aws_instance", "web", "instance_type"],
 {:ex_hcl, "~> 0.1.0"}
 
 # In Livebook
-Mix.install([{:ex_hcl, path: "/path/to/ex_hcl"}])
+Mix.install([{:ex_hcl, "~> 0.1.0"}])
 ```
 
 No NIFs. No C compiler. Works in Livebook with `Mix.install`.
@@ -168,6 +168,7 @@ Configure limits via application config:
 config :ex_hcl,
   max_input_bytes: 10_485_760,    # 10 MB
   max_nesting_depth: 100,
+  max_expr_depth: 100,
   max_heredoc_bytes: 10_485_760,  # 10 MB
   max_for_iterations: 100_000,
   max_template_depth: 100

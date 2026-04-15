@@ -2,9 +2,12 @@ defmodule ExHcl do
   @moduledoc """
   HCL2 parser, encoder, and manipulation library for Elixir.
 
-  All public functions in this module form the primary API surface.  At this
-  stage every function returns `{:error, :not_implemented}` — implementations
-  are added incrementally in subsequent tasks.
+  Treats HCL the way Jason treats JSON — parse to native structs, navigate
+  with `get_in`/`put_in`, enumerate with `Enum`, transform with `walk/2`,
+  encode back to valid HCL with comments preserved.
+
+  Two inputs (native HCL, HCL JSON) converge on one `ExHcl.Document` tree.
+  Four outputs (maps, HCL text, path queries, templates) diverge from it.
   """
 
   alias ExHcl.Document

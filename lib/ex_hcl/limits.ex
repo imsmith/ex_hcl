@@ -8,6 +8,7 @@ defmodule ExHcl.Limits do
       config :ex_hcl,
         max_input_bytes: 10_485_760,
         max_nesting_depth: 100,
+        max_expr_depth: 100,
         max_heredoc_bytes: 10_485_760,
         max_for_iterations: 100_000,
         max_template_depth: 100
@@ -17,6 +18,7 @@ defmodule ExHcl.Limits do
   @default_max_nesting_depth 100
   @default_max_heredoc_bytes 10_485_760
   @default_max_for_iterations 100_000
+  @default_max_expr_depth 100
   @default_max_template_depth 100
 
   @doc """
@@ -73,6 +75,20 @@ defmodule ExHcl.Limits do
   @spec max_for_iterations() :: pos_integer()
   def max_for_iterations do
     Application.get_env(:ex_hcl, :max_for_iterations, @default_max_for_iterations)
+  end
+
+  @doc """
+  Maximum recursion depth for expression parsing.
+
+  ## Examples
+
+      iex> ExHcl.Limits.max_expr_depth()
+      100
+
+  """
+  @spec max_expr_depth() :: pos_integer()
+  def max_expr_depth do
+    Application.get_env(:ex_hcl, :max_expr_depth, @default_max_expr_depth)
   end
 
   @doc """
