@@ -12,7 +12,7 @@ defmodule ExHcl.Unevaluated do
 
   @type t :: %__MODULE__{
           source: String.t() | nil,
-          node: term()
+          node: ExHcl.expr() | nil
         }
 end
 

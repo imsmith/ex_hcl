@@ -20,7 +20,7 @@ defmodule ExHcl.Block do
   @type t :: %__MODULE__{
           type: String.t() | nil,
           labels: [String.t()],
-          body: list(),
+          body: [ExHcl.body_node()],
           comments: [ExHcl.Comment.t()],
           meta: map()
         }

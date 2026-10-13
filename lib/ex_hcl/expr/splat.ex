@@ -13,8 +13,8 @@ defmodule ExHcl.Expr.Splat do
   defstruct expr: nil, type: :attr, each: nil
 
   @type t :: %__MODULE__{
-          expr: term(),
+          expr: ExHcl.expr(),
           type: :attr | :full,
-          each: term()
+          each: ExHcl.expr()
         }
 end

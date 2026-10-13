@@ -26,6 +26,7 @@ defmodule ExHcl.Types do
   use Agent
 
   @doc "Start the type registry Agent."
+  @spec start_link(term()) :: Agent.on_start()
   def start_link(_opts), do: Agent.start_link(&builtin_types/0, name: __MODULE__)
 
   defp builtin_types do
@@ -70,6 +71,17 @@ defmodule ExHcl.Types do
   Validate a value against a registered type.
 
   Returns `:ok` on success, `{:error, reason}` on failure or unknown type.
+
+  ## Examples
+
+      iex> ExHcl.Types.start_link([])
+      iex> ExHcl.Types.validate(:string, "hello")
+      :ok
+      iex> ExHcl.Types.validate(:number, "hello")
+      {:error, "value does not match type number"}
+      iex> ExHcl.Types.validate(:nope, 1)
+      {:error, "unknown type: nope"}
+
   """
   @spec validate(atom(), term()) :: :ok | {:error, term()}
   def validate(type_name, value) do

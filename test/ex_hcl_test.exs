@@ -9,6 +9,8 @@ defmodule ExHclTest do
   doctest ExHcl.Functions
   doctest ExHcl.Limits
   doctest ExHcl.Parser.Grammar
+  doctest ExHcl.Template
+  doctest ExHcl.Types
 
   alias ExHcl.{Attr, Block, Document, Literal, Unevaluated}
 
@@ -51,6 +53,7 @@ defmodule ExHclTest do
 
     test "decodes simple block string to nested map" do
       input = ~s(provider "aws" { region = "us-east-1" }\n)
+
       assert {:ok, %{"provider" => %{"aws" => %{"region" => "us-east-1"}}}} =
                ExHcl.decode(input)
     end
@@ -242,7 +245,10 @@ defmodule ExHclTest do
 
       # Verify other values preserved
       assert get_in(re_decoded, ["provider", "aws", "region"]) == "us-east-1"
-      assert get_in(re_decoded, ["resource", "aws_instance", "web", "instance_type"]) == "t2.micro"
+
+      assert get_in(re_decoded, ["resource", "aws_instance", "web", "instance_type"]) ==
+               "t2.micro"
+
       assert get_in(re_decoded, ["terraform", "required_version"]) == ">= 1.0"
     end
 
@@ -296,7 +302,10 @@ defmodule ExHclTest do
       # Verify structural equivalence via decode
       {:ok, re_decoded} = ExHcl.decode(hcl_output)
       assert get_in(re_decoded, ["resource", "aws_instance", "web", "ami"]) == "ami-abc123"
-      assert get_in(re_decoded, ["resource", "aws_instance", "web", "instance_type"]) == "t2.micro"
+
+      assert get_in(re_decoded, ["resource", "aws_instance", "web", "instance_type"]) ==
+               "t2.micro"
+
       assert get_in(re_decoded, ["resource", "aws_instance", "web", "count"]) == 3
     end
 
@@ -305,10 +314,11 @@ defmodule ExHclTest do
       {:ok, doc} = ExHcl.parse(content)
 
       # Use Enum.filter to find all blocks of type "resource"
-      resource_blocks = Enum.filter(doc, fn
-        %Block{type: "resource"} -> true
-        _ -> false
-      end)
+      resource_blocks =
+        Enum.filter(doc, fn
+          %Block{type: "resource"} -> true
+          _ -> false
+        end)
 
       assert length(resource_blocks) >= 1
       assert %Block{type: "resource", labels: ["aws_instance", "web"]} = hd(resource_blocks)

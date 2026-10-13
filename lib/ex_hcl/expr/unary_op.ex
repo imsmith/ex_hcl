@@ -11,6 +11,6 @@ defmodule ExHcl.Expr.UnaryOp do
 
   @type t :: %__MODULE__{
           op: atom() | nil,
-          operand: term()
+          operand: ExHcl.expr()
         }
 end

@@ -36,6 +36,16 @@ The two operations you'll use most:
 Use `parse` when you need to modify and write back. Use `decode` when you
 just need the values.
 
+### Types
+
+ExHcl targets Elixir 1.20 and compiles with warnings as errors, so the
+compiler's type inference checks the library on every build. The structs you
+pattern match on are typed against two shared unions: `t:ExHcl.body_node/0`
+(`Attr`, `Block`, `Comment`) and `t:ExHcl.expr/0` (every expression node plus
+the scalars, lists, and maps a decoded value can produce). Function
+signatures in the docs are `@spec` declarations; the checker infers its own
+types and does not read them, but they are the contract to code against.
+
 ## Terraform: the basics
 
 Most HCL you'll encounter is Terraform. Start with a simple provider and

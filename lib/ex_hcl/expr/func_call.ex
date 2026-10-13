@@ -13,7 +13,7 @@ defmodule ExHcl.Expr.FuncCall do
 
   @type t :: %__MODULE__{
           name: String.t(),
-          args: [term()],
+          args: [ExHcl.expr()],
           expand_final: boolean()
         }
 end

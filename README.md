@@ -39,6 +39,23 @@ Mix.install([{:ex_hcl, "~> 0.1.0"}])
 
 No NIFs. No C compiler. Works in Livebook with `Mix.install`.
 
+Requires Elixir 1.20 or later.
+
+## Type system
+
+ExHcl builds under Elixir 1.20's set-theoretic type checker with
+`warnings_as_errors` on, so an inferred type violation anywhere in `lib/`
+fails `mix compile`. The checker works from patterns, guards, and cross-module
+calls; it does not consult `@spec`. Every public function still has one, the
+tree node types are shared through `t:ExHcl.body_node/0` and `t:ExHcl.expr/0`,
+and `test/ex_hcl/typespec_test.exs` fails if a public function ships without
+a spec.
+
+```bash
+mix compile --force   # type checker runs here; warnings are errors
+mix test              # doctests + spec-coverage test
+```
+
 ## What it does
 
 ```

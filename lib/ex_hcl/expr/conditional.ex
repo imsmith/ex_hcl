@@ -11,8 +11,8 @@ defmodule ExHcl.Expr.Conditional do
   defstruct condition: nil, true_expr: nil, false_expr: nil
 
   @type t :: %__MODULE__{
-          condition: term(),
-          true_expr: term(),
-          false_expr: term()
+          condition: ExHcl.expr(),
+          true_expr: ExHcl.expr(),
+          false_expr: ExHcl.expr()
         }
 end

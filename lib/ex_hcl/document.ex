@@ -29,7 +29,7 @@ defmodule ExHcl.Document do
   @enforce_keys []
   defstruct body: []
 
-  @type t :: %__MODULE__{body: list()}
+  @type t :: %__MODULE__{body: [ExHcl.body_node()]}
 
   @impl Access
   def fetch(%__MODULE__{body: body}, key) do

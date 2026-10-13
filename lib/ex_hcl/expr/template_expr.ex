@@ -11,6 +11,6 @@ defmodule ExHcl.Expr.TemplateExpr do
   defstruct parts: []
 
   @type t :: %__MODULE__{
-          parts: [String.t() | term()]
+          parts: [String.t() | ExHcl.expr()]
         }
 end

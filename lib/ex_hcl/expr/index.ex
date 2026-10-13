@@ -10,7 +10,7 @@ defmodule ExHcl.Expr.Index do
   defstruct expr: nil, index: nil
 
   @type t :: %__MODULE__{
-          expr: term(),
-          index: term()
+          expr: ExHcl.expr(),
+          index: ExHcl.expr()
         }
 end

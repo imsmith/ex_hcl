@@ -13,14 +13,31 @@ defmodule ExHcl.Template do
   alias ExHcl.{Attr, Block, Document, Literal}
   alias ExHcl.Expr.{TemplateExpr, VarAccess}
 
+  @typedoc "Coarse HCL value type inferred from a literal."
+  @type var_type :: :string | :number | :bool | :list | :map | :any
+
+  @typedoc "Variables extracted by `to_template/1`, keyed by attribute path."
+  @type variables :: %{optional([String.t()]) => %{type: var_type(), example: term()}}
+
   @doc """
   Convert a `%Document{}` to a template representation.
 
   Returns `{template_doc, variables}` where:
   - `template_doc` has all literal attribute values replaced by `var.<var_name>` expressions
-  - `variables` is a map of `%{var_name => %{type: type, example: value}}`
+  - `variables` is a map of `%{path => %{type: type, example: value}}`
+
+  ## Examples
+
+      iex> {:ok, doc} = ExHcl.parse("count = 3")
+      iex> {tmpl, vars} = ExHcl.Template.to_template(doc)
+      iex> vars
+      %{["count"] => %{type: :number, example: 3}}
+      iex> [attr] = tmpl.body
+      iex> attr.expr
+      %ExHcl.Expr.TemplateExpr{parts: [%ExHcl.Expr.VarAccess{name: "var", keys: ["count"]}]}
+
   """
-  @spec to_template(Document.t()) :: {Document.t(), map()}
+  @spec to_template(Document.t()) :: {Document.t(), variables()}
   def to_template(%Document{body: body} = doc) do
     {new_body, variables} = walk_body(body, [], %{})
     {%{doc | body: new_body}, variables}
@@ -31,8 +48,17 @@ defmodule ExHcl.Template do
 
   Returns `{:ok, doc}` on success, or `{:error, reason}` on type mismatch.
   Attributes whose var_name is not found in `values` are left unchanged.
+
+  ## Examples
+
+      iex> {:ok, doc} = ExHcl.parse("count = 3")
+      iex> {tmpl, _vars} = ExHcl.Template.to_template(doc)
+      iex> ExHcl.Template.fill_template(tmpl, %{"count" => "three"})
+      {:error, {:type_mismatch, "count", :number, :string}}
+
   """
-  @spec fill_template(Document.t(), map()) :: {:ok, Document.t()} | {:error, term()}
+  @spec fill_template(Document.t(), %{optional(String.t()) => term()}) ::
+          {:ok, Document.t()} | {:error, term()}
   def fill_template(%Document{body: body} = doc, values) do
     case fill_body(body, values) do
       {:ok, new_body} -> {:ok, %{doc | body: new_body}}

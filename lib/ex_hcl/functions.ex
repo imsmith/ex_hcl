@@ -45,6 +45,7 @@ defmodule ExHcl.Functions do
   @doc """
   Start the function registry with built-in HCL functions.
   """
+  @spec start_link(term()) :: Agent.on_start()
   def start_link(_opts) do
     Agent.start_link(&builtin_functions/0, name: __MODULE__)
   end
@@ -60,7 +61,7 @@ defmodule ExHcl.Functions do
       ExHcl.Functions.register("double", {&(&1 * 2), 1})
 
   """
-  @spec register(String.t(), {function(), pos_integer()}) :: :ok | {:error, term()}
+  @spec register(String.t(), {function(), non_neg_integer()}) :: :ok | {:error, term()}
   def register(name, {func, arity})
       when is_binary(name) and is_function(func) and is_integer(arity) and arity >= 0 do
     if :erlang.fun_info(func)[:arity] == arity do
@@ -98,8 +99,17 @@ defmodule ExHcl.Functions do
         if length(args) == arity do
           try do
             {:ok, apply(func, args)}
-          rescue e in [ArgumentError, ArithmeticError, FunctionClauseError, MatchError, BadMapError, Regex.CompileError, ErlangError] ->
-            {:error, {:function_error, name, Exception.message(e)}}
+          rescue
+            e in [
+              ArgumentError,
+              ArithmeticError,
+              FunctionClauseError,
+              MatchError,
+              BadMapError,
+              Regex.CompileError,
+              ErlangError
+            ] ->
+              {:error, {:function_error, name, Exception.message(e)}}
           end
         else
           {:error, {:arity_mismatch, name, arity, length(args)}}
@@ -125,7 +135,7 @@ defmodule ExHcl.Functions do
       :error
 
   """
-  @spec lookup(String.t()) :: {:ok, {function(), pos_integer()}} | :error
+  @spec lookup(String.t()) :: {:ok, {function(), non_neg_integer()}} | :error
   def lookup(name) when is_binary(name) do
     case Agent.get(__MODULE__, &Map.get(&1, name)) do
       nil -> :error
@@ -230,6 +240,7 @@ defmodule ExHcl.Functions do
     |> Map.put("tonumber", {&hcl_tonumber/1, 1})
     |> Map.put("tobool", {&hcl_tobool/1, 1})
     |> Map.put("type", {&hcl_type/1, 1})
+
     # "can" and "try" are omitted — they execute arbitrary expressions,
     # which conflicts with the safe function registry design.
   end
@@ -343,7 +354,9 @@ defmodule ExHcl.Functions do
 
   defp hcl_tonumber(v) when is_binary(v) do
     case Integer.parse(v) do
-      {n, ""} -> n
+      {n, ""} ->
+        n
+
       _ ->
         case Float.parse(v) do
           {f, ""} -> f
@@ -375,5 +388,4 @@ defmodule ExHcl.Functions do
   defp hcl_type(v) when is_map(v), do: "map"
   defp hcl_type(nil), do: "null"
   defp hcl_type(_), do: "unknown"
-
 end

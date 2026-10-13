@@ -21,7 +21,8 @@ defmodule ExHcl.Parser.CommentAttacher do
   `comments` is a list of `{line, text}` tuples.
   `blank_lines` is a `MapSet` of line numbers that are blank.
   """
-  @spec attach(list(), [{pos_integer(), String.t()}], MapSet.t()) :: list()
+  @spec attach([ExHcl.body_node()], [{pos_integer(), String.t()}], MapSet.t(pos_integer())) ::
+          [ExHcl.body_node()]
   def attach(body, comments, blank_lines) do
     comments = Enum.sort_by(comments, fn {line, _} -> line end)
     attach_body(body, comments, blank_lines)
@@ -149,7 +150,6 @@ defmodule ExHcl.Parser.CommentAttacher do
 
   defp node_comments(%Attr{comments: c}), do: c
   defp node_comments(%Block{comments: c}), do: c
-  defp node_comments(_), do: []
 
   defp update_comments(%Attr{} = node, comments), do: %{node | comments: comments}
   defp update_comments(%Block{} = node, comments), do: %{node | comments: comments}

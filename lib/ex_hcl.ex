@@ -8,9 +8,49 @@ defmodule ExHcl do
 
   Two inputs (native HCL, HCL JSON) converge on one `ExHcl.Document` tree.
   Four outputs (maps, HCL text, path queries, templates) diverge from it.
+
+  ## Types
+
+  ExHcl requires Elixir 1.20 and compiles with `warnings_as_errors`, so the
+  set-theoretic type checker gates every build.  The checker infers types
+  from patterns, guards, and calls across modules; it does not read `@spec`.
+  Every public function still carries a `@spec`, and the shared node types
+  below (`t:body_node/0`, `t:expr/0`) are what the struct fields are
+  declared against.  Specs serve ExDoc and Dialyzer today and will be the
+  basis for signatures once Elixir ships user-provided type annotations.
   """
 
-  alias ExHcl.Document
+  alias ExHcl.{Attr, Block, Comment, Document, Literal, Unevaluated}
+
+  @typedoc "A node in a document or block body."
+  @type body_node :: Attr.t() | Block.t() | Comment.t()
+
+  @typedoc """
+  An expression node as produced by the parser.
+
+  Lists and string-keyed maps hold nested expressions for tuple and object
+  literals.  Bare scalars appear when a decoded value is written back into
+  the tree.
+  """
+  @type expr ::
+          Literal.t()
+          | Unevaluated.t()
+          | ExHcl.Expr.BinaryOp.t()
+          | ExHcl.Expr.Conditional.t()
+          | ExHcl.Expr.ForExpr.t()
+          | ExHcl.Expr.FuncCall.t()
+          | ExHcl.Expr.GetAttr.t()
+          | ExHcl.Expr.Index.t()
+          | ExHcl.Expr.Splat.t()
+          | ExHcl.Expr.TemplateExpr.t()
+          | ExHcl.Expr.UnaryOp.t()
+          | ExHcl.Expr.VarAccess.t()
+          | [expr()]
+          | %{optional(String.t()) => expr()}
+          | String.t()
+          | number()
+          | boolean()
+          | nil
 
   @type parse_opt :: {:filename, String.t()} | {:format, :hcl | :json}
   @type encode_opt :: {:indent, non_neg_integer()}
@@ -112,6 +152,14 @@ defmodule ExHcl do
 
   @doc """
   Encode an `ExHcl.Document` to an iodata representation.
+
+  ## Examples
+
+      iex> {:ok, doc} = ExHcl.parse("x = 1")
+      iex> {:ok, iodata} = ExHcl.encode_to_iodata(doc)
+      iex> IO.iodata_to_binary(iodata)
+      "x = 1\\n"
+
   """
   @spec encode_to_iodata(Document.t()) :: {:ok, iodata()} | {:error, term()}
   def encode_to_iodata(%Document{} = doc) do
@@ -137,7 +185,7 @@ defmodule ExHcl do
       99
 
   """
-  @spec walk(Document.t(), (term() -> term())) :: Document.t()
+  @spec walk(Document.t(), (body_node() -> body_node())) :: Document.t()
   def walk(%Document{body: body} = doc, fun) do
     %{doc | body: walk_nodes(body, fun)}
   end
@@ -171,7 +219,7 @@ defmodule ExHcl do
       %{type: :string, example: "us-east-1"}
 
   """
-  @spec to_template(Document.t()) :: {Document.t(), map()}
+  @spec to_template(Document.t()) :: {Document.t(), ExHcl.Template.variables()}
   def to_template(%Document{} = doc), do: ExHcl.Template.to_template(doc)
 
   @doc """
@@ -190,6 +238,7 @@ defmodule ExHcl do
       "eu-west-1"
 
   """
-  @spec fill_template(Document.t(), map()) :: {:ok, Document.t()} | {:error, term()}
+  @spec fill_template(Document.t(), %{optional(String.t()) => term()}) ::
+          {:ok, Document.t()} | {:error, term()}
   def fill_template(%Document{} = doc, values), do: ExHcl.Template.fill_template(doc, values)
 end

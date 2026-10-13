@@ -31,7 +31,7 @@ defmodule ExHcl.Parser.Grammar do
 
   Returns `{:ok, parts}` or `{:error, reason}`.
   """
-  @spec parse_template(String.t()) :: {:ok, list()} | {:error, term()}
+  @spec parse_template(String.t()) :: {:ok, [String.t() | ExHcl.expr()]} | {:error, term()}
   def parse_template(raw), do: parse_template_parts(raw)
 
   @doc """
@@ -98,11 +98,11 @@ defmodule ExHcl.Parser.Grammar do
     |> Enum.filter(fn {_line, line_tokens} ->
       Enum.all?(line_tokens, fn {type, _, _} ->
         type in [:newline, :comment, :block_comment]
-      end)
-      and Enum.any?(line_tokens, fn {type, _, _} -> type == :newline end)
-      and not Enum.any?(line_tokens, fn {type, _, _} ->
-        type in [:comment, :block_comment]
-      end)
+      end) and
+        Enum.any?(line_tokens, fn {type, _, _} -> type == :newline end) and
+        not Enum.any?(line_tokens, fn {type, _, _} ->
+          type in [:comment, :block_comment]
+        end)
     end)
     |> Enum.map(fn {line, _} -> line end)
     |> MapSet.new()
@@ -414,7 +414,11 @@ defmodule ExHcl.Parser.Grammar do
   end
 
   # Splat: expr[*]
-  defp parse_postfix(expr, [{:lbracket, _, _}, {:star, _, _}, {:rbracket, _, _} | rest], expr_depth) do
+  defp parse_postfix(
+         expr,
+         [{:lbracket, _, _}, {:star, _, _}, {:rbracket, _, _} | rest],
+         expr_depth
+       ) do
     # After [*], collect optional .key postfix chain to build `each`
     {each, rest2} = collect_splat_each(rest, nil)
     parse_postfix(%Splat{expr: expr, type: :attr, each: each}, rest2, expr_depth)
@@ -569,7 +573,12 @@ defmodule ExHcl.Parser.Grammar do
   end
 
   # Parse: v in collection  OR  k, v in collection
-  defp parse_for_vars_and_collection([{:identifier, _, var1}, {:comma, _, _}, {:identifier, _, var2}, {:identifier, _, "in"} | rest]) do
+  defp parse_for_vars_and_collection([
+         {:identifier, _, var1},
+         {:comma, _, _},
+         {:identifier, _, var2},
+         {:identifier, _, "in"} | rest
+       ]) do
     case parse_expression(rest) do
       {:ok, collection, rest2} ->
         {:ok, var1, var2, collection, rest2}

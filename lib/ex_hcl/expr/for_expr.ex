@@ -25,10 +25,10 @@ defmodule ExHcl.Expr.ForExpr do
   @type t :: %__MODULE__{
           key_var: String.t() | nil,
           val_var: String.t(),
-          collection: term(),
-          value_expr: term(),
-          key_expr: term() | nil,
-          condition: term() | nil,
+          collection: ExHcl.expr(),
+          value_expr: ExHcl.expr(),
+          key_expr: ExHcl.expr() | nil,
+          condition: ExHcl.expr() | nil,
           is_object: boolean()
         }
 end

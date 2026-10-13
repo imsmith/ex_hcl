@@ -10,7 +10,7 @@ defmodule ExHcl.Expr.GetAttr do
   defstruct expr: nil, key: ""
 
   @type t :: %__MODULE__{
-          expr: term(),
+          expr: ExHcl.expr(),
           key: String.t()
         }
 end

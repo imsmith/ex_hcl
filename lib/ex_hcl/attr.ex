@@ -12,7 +12,7 @@ defmodule ExHcl.Attr do
 
   @type t :: %__MODULE__{
           name: String.t() | nil,
-          expr: term(),
+          expr: ExHcl.expr(),
           comments: [ExHcl.Comment.t()],
           meta: map()
         }

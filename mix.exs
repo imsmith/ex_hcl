@@ -6,7 +6,8 @@ defmodule ExHcl.MixProject do
     [
       app: :ex_hcl,
       version: "0.1.0",
-      elixir: "~> 1.16",
+      elixir: "~> 1.20",
+      elixirc_options: [warnings_as_errors: true],
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description: "HCL2 parser, encoder, and manipulation library for Elixir",

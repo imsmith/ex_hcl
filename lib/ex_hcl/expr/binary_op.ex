@@ -11,7 +11,7 @@ defmodule ExHcl.Expr.BinaryOp do
 
   @type t :: %__MODULE__{
           op: atom() | nil,
-          left: term(),
-          right: term()
+          left: ExHcl.expr(),
+          right: ExHcl.expr()
         }
 end

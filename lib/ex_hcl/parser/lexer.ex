@@ -284,6 +284,7 @@ defmodule ExHcl.Parser.Lexer do
       case match_closing_marker(input, marker, indent_mode) do
         {:ok, remaining} ->
           content = acc |> Enum.reverse() |> IO.iodata_to_binary()
+
           content =
             if indent_mode == :strip do
               strip_heredoc_indent(content, marker, input)
@@ -297,8 +298,13 @@ defmodule ExHcl.Parser.Lexer do
           # Consume this line (up to and including the next \n)
           case consume_line(input) do
             {:ok, line_text, rest} ->
-              scan_heredoc_lines(rest, marker, indent_mode, [line_text | acc],
-                byte_count + byte_size(line_text))
+              scan_heredoc_lines(
+                rest,
+                marker,
+                indent_mode,
+                [line_text | acc],
+                byte_count + byte_size(line_text)
+              )
 
             :eof ->
               :error
@@ -319,10 +325,10 @@ defmodule ExHcl.Parser.Lexer do
     marker_len = byte_size(marker)
 
     case stripped do
-      <<^marker::binary-size(marker_len), "\n", rest::binary>> ->
+      <<^marker::binary-size(^marker_len), "\n", rest::binary>> ->
         {:ok, rest}
 
-      <<^marker::binary-size(marker_len)>> ->
+      <<^marker::binary-size(^marker_len)>> ->
         # Marker at end of input (no trailing newline)
         {:ok, ""}
 
